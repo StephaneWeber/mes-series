@@ -12,11 +12,11 @@ const STATES = {
   uptodate:  { label: tr('Up to date', 'À jour'), color: 'var(--st-uptodate)' },
   watchlist: { label: tr('Watchlist', 'À voir'), color: 'var(--st-watchlist)' },
   completed: { label: tr('Completed', 'Terminées'), color: 'var(--st-completed)' },
-  dropped:   { label: tr('Dropped', 'Abandonnées'), color: 'var(--st-dropped)' },
+  dropped:   { label: tr('Archived', 'Abandonnées'), color: 'var(--st-dropped)' },
 };
 const BADGE = {
   watching: tr('Watching', 'En cours'), uptodate: tr('Up to date', 'À jour'), completed: tr('Completed', 'Terminée'),
-  dropped: tr('Dropped', 'Abandonnée'), watchlist: tr('Watchlist', 'À voir'),
+  dropped: tr('Archived', 'Abandonnée'), watchlist: tr('Watchlist', 'À voir'),
 };
 const SHOW_STATUS = {
   'returning series': tr('Returning', 'En production'), continuing: tr('Returning', 'En production'),
@@ -586,7 +586,7 @@ function openMenu(id, x, y, onThumb) {
   const left = !(s.aired > 0 && s.watched >= s.aired);
   if (s.state === 'dropped' || (s.state === 'watchlist' && started)) items.push([tr('Resume', 'Reprendre'), () => setState(s, 'watching')]);
   if (left && (s.state === 'watching' || s.state === 'dropped')) items.push([tr('Move to Watchlist', 'Mettre dans À voir'), () => setState(s, 'watchlist')]);
-  if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push([tr('Drop', 'Abandonner'), () => setState(s, 'dropped')]);
+  if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push([tr('Archive', 'Abandonner'), () => setState(s, 'dropped')]);
   if (items.length && items.at(-1)) items.push(null);
   items.push([tr('View details', 'Voir la fiche'), () => openDetail(id)]);
   items.push([tr('Open on Trakt', 'Ouvrir sur Trakt'), () => window.open(`https://trakt.tv/shows/${s.slug}`, '_blank', 'noopener'), TRAKT_LOGO]);
