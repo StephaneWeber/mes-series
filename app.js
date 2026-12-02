@@ -1,0 +1,782 @@
+import { handle, login, finishLogin } from './trakt.js';
+
+const $ = (s) => document.querySelector(s);
+
+// Dans l'app Mac (Electron), la barre du haut sert de barre de titre.
+if (navigator.userAgent.includes('Electron')) document.documentElement.classList.add('mac-app');
+
+const STATES = {
+  all:       { label: 'Toutes' },
+  watching:  { label: 'En cours',   color: 'var(--st-watching)' },
+  uptodate:  { label: 'À jour',     color: 'var(--st-uptodate)' },
+  watchlist: { label: 'À voir',     color: 'var(--st-watchlist)' },
+  completed: { label: 'Terminées',  color: 'var(--st-completed)' },
+  dropped:   { label: 'Abandonnées', color: 'var(--st-dropped)' },
+};
+const BADGE = { watching: 'En cours', uptodate: 'À jour', completed: 'Terminée', dropped: 'Abandonnée', watchlist: 'À voir' };
+const SHOW_STATUS = {
+  'returning series': 'En production', continuing: 'En production', 'in production': 'En tournage',
+  planned: 'Prévue', upcoming: 'À venir', pilot: 'Pilote', canceled: 'Annulée', ended: 'Terminée',
+};
+
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+let lib = null;
+let status = null;
+let filter = 'watching'; // on démarre toujours sur « En cours »
+let sortKey = store.get('sort', 'last');
+let query = '';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = (d) => d ? new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const nf = new Intl.NumberFormat('fr-FR');
+const pct = (s) => (s.aired ? Math.min(100, Math.round((s.watched / s.aired) * 100)) : 0);
+
+const api = (path, { method = 'GET', body } = {}) => handle(method, new URL(path, location.origin), body);
+
+function show(id, on = true) { $(id).hidden = !on; }
+
+// ---------- configuration / connexion ----------
+
+async function init() {
+  status = await api('/api/status');
+  $('#redirectUri').textContent = status.redirectUri;
+  const form = $('#configForm');
+  form.client_id.value = '';
+  form.username.value = status.username || '';
+  show('#logoutBtn', status.authenticated);
+  show('#loginBox', status.canLogin && !status.authenticated);
+
+  const ready = status.configured && (status.authenticated || status.username);
+  if (!ready || !$('#authError').hidden) return openSetup();
+  show('#setup', false);
+  await loadLibrary();
+}
+
+function openSetup() {
+  show('#setup', true);
+  show('#dashboard', false);
+  show('#refreshBtn', false);
+  show('#error', false);
+  $('#configForm').client_id.placeholder = status.configured ? 'déjà enregistré — laisser vide pour garder' : '';
+  $('#configForm').client_id.required = !status.configured;
+}
+
+$('#settingsBtn').onclick = () => ($('#setup').hidden ? openSetup() : init());
+
+$('#configForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { username: f.username.value };
+  if (f.client_id.value.trim()) body.client_id = f.client_id.value;
+  await api('/api/config', { method: 'POST', body });
+  status = await api('/api/status');
+  show('#loginBox', status.canLogin && !status.authenticated);
+  if (status.authenticated || (status.configured && status.username)) init();
+};
+
+$('#logoutBtn').onclick = async () => {
+  await api('/api/logout', { method: 'POST' });
+  lib = null;
+  init();
+};
+
+$('#loginBtn').onclick = $('#noteLogin').onclick = () => login();
+
+// ---------- bibliothèque ----------
+
+let retryTimer;
+async function loadLibrary(refresh = false) {
+  clearTimeout(retryTimer);
+  show('#loading', true);
+  show('#error', false);
+  try {
+    lib = await api(`/api/shows${refresh ? '?refresh=1' : ''}`);
+    nextEps.clear();
+    const u = lib.user || {};
+    $('#who').textContent = `${u.name || u.username || ''}${u.username ? ` · @${u.username}` : ''} · ${lib.shows.length} séries`;
+    show('#dashboard', true);
+    show('#publicNote', !lib.authed);
+    show('#refreshBtn', true);
+    render();
+  } catch (err) {
+    $('#error').textContent = err.retryAfter
+      ? `${err.message} Nouvel essai automatique dans ${err.retryAfter} s.`
+      : err.message;
+    if (err.retryAfter) retryTimer = setTimeout(() => loadLibrary(refresh), (err.retryAfter + 1) * 1000);
+    show('#error', true);
+  } finally {
+    show('#loading', false);
+  }
+}
+
+$('#refreshBtn').onclick = () => loadLibrary(true);
+
+// Au retour sur l'onglet, on resynchronise discrètement (le serveur ne
+// recharge depuis Trakt que si quelque chose a changé).
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !lib || $('#detail').open || $('#epDetail').open) return;
+  try {
+    const fresh = await api('/api/shows');
+    if (fresh.fetchedAt !== lib.fetchedAt) { lib = fresh; nextEps.clear(); render(); }
+  } catch { /* on garde l'affichage actuel */ }
+});
+$('#search').oninput = (e) => { query = e.target.value.trim().toLowerCase(); renderGrid(); };
+$('#sort').value = sortKey;
+$('#sort').onchange = (e) => { sortKey = e.target.value; store.set('sort', sortKey); renderGrid(); };
+
+function render() {
+  renderStats();
+  renderChips();
+  renderGrid();
+}
+
+function renderStats() {
+  const s = lib.shows;
+  const followed = s.filter((x) => x.state !== 'watchlist' || x.watched);
+  const eps = followed.reduce((n, x) => n + x.watched, 0);
+  const minutes = followed.reduce((n, x) => n + x.watched * (x.runtime || 0), 0);
+  const remaining = s.filter((x) => x.state === 'watching').reduce((n, x) => n + Math.max(0, x.aired - x.watched), 0);
+  const days = minutes / 1440;
+  const hours = nf.format(Math.round(minutes / 60));
+  const items = [
+    [nf.format(followed.length), 'séries', 'Séries suivies'],
+    [nf.format(eps), 'ép. vus', 'Épisodes vus'],
+    [days >= 1 ? `${nf.format(Math.round(days))} j` : `${hours} h`, 'à l’écran', `Environ ${hours} h devant l’écran`],
+    [nf.format(s.filter((x) => x.state === 'completed').length), 'terminées', 'Séries terminées'],
+    [nf.format(remaining), 'en retard', 'Épisodes en retard (séries en cours)'],
+  ];
+  $('#stats').innerHTML = items.map(([b, l, title]) => `<div class="stat" title="${title}"><b>${b}</b><span>${l}</span></div>`).join('');
+}
+
+function renderChips() {
+  const counts = { all: lib.shows.length };
+  for (const s of lib.shows) counts[s.state] = (counts[s.state] || 0) + 1;
+  if (!counts[filter]) filter = 'all';
+  $('#chips').innerHTML = Object.entries(STATES)
+    .filter(([k]) => k === 'all' || counts[k])
+    .map(([k, v]) => `<button class="chip" role="tab" data-k="${k}" aria-selected="${k === filter}" style="--c:${v.color || 'var(--muted)'}">
+        ${v.color ? '<span class="dot"></span>' : ''}${v.label}<span class="n">${counts[k] || 0}</span></button>`)
+    .join('');
+  $('#chips').querySelectorAll('.chip').forEach((b) => (b.onclick = () => {
+    filter = b.dataset.k; renderChips(); renderGrid();
+  }));
+}
+
+const SORTERS = {
+  last: (a, b) => (Date.parse(b.lastWatched || b.listedAt || 0) || 0) - (Date.parse(a.lastWatched || a.listedAt || 0) || 0),
+  title: (a, b) => a.title.localeCompare(b.title, 'fr', { sensitivity: 'base' }),
+  year: (a, b) => (b.year || 0) - (a.year || 0),
+  progress: (a, b) => pct(b) - pct(a),
+  remaining: (a, b) => (b.aired - b.watched) - (a.aired - a.watched),
+  rating: (a, b) => (b.myRating || 0) - (a.myRating || 0),
+};
+
+function renderGrid() {
+  const list = lib.shows
+    .filter((s) => filter === 'all' || s.state === filter)
+    .filter((s) => !query || s.title.toLowerCase().includes(query) || (s.network || '').toLowerCase().includes(query))
+    .sort((a, b) => SORTERS[sortKey](a, b) || a.title.localeCompare(b.title, 'fr'));
+
+  show('#empty', list.length === 0);
+  $('#grid').innerHTML = list.map((s) => {
+    const c = STATES[s.state].color;
+    const p = pct(s);
+    const right = s.state === 'watchlist' && !s.watched ? fmtDate(s.listedAt) : `${s.watched}/${s.aired || '?'} ép.`;
+    return `<div class="card" data-id="${s.trakt}" style="--c:${c}">
+      <button class="cardmain">
+      <div class="poster">
+        ${s.poster ? `<img loading="lazy" src="${esc(s.poster)}" alt="" onerror="this.remove()">` : ''}
+        <div class="ph">${esc(s.title)}</div>
+        <span class="badge">${BADGE[s.state]}</span>
+        ${s.myRating ? `<span class="rate">★ ${s.myRating}</span>` : ''}
+      </div>
+      <div class="meta">
+        <h3>${esc(s.title)}</h3>
+        ${s.state === 'watchlist' && !s.watched ? '' : `<div class="bar"><i style="width:${p}%"></i></div>`}
+        <div class="line"><span>${s.year || ''}</span><span>${right}</span></div>
+      </div>
+      </button>
+      ${s.state === 'watching' ? `<div class="nextep" data-next="${s.trakt}" role="button" tabindex="0">${nextHtml(nextEps.get(s.trakt))}</div>` : ''}
+    </div>`;
+  }).join('');
+  $('#grid').querySelectorAll('.card').forEach((el) => {
+    el.querySelector('.cardmain').onclick = () => openDetail(Number(el.dataset.id));
+    el.oncontextmenu = (e) => { e.preventDefault(); openMenu(Number(el.dataset.id), e.clientX, e.clientY, Boolean(nextTarget(e))); };
+  });
+  list.filter((s) => s.state === 'watching').forEach((s) => loadNext(s.trakt));
+  posterObserver.disconnect();
+  list.filter((s) => !s.poster).forEach((s) => posterObserver.observe($(`.card[data-id="${s.trakt}"]`)));
+}
+
+// Affiches manquantes : chargées quand la carte approche de l'écran.
+const posterObserver = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { posterObserver.unobserve(e.target); loadPoster(Number(e.target.dataset.id)); }
+}, { rootMargin: '300px' });
+const posterLoads = new Map(); // id -> promesse en cours
+
+function loadPoster(id) {
+  if (posterLoads.has(id)) return posterLoads.get(id);
+  const p = api(`/api/shows/${id}/images`).then((im) => {
+    const s = lib?.shows.find((x) => x.trakt === id);
+    if (!s || !im.poster) return;
+    s.poster = im.poster;
+    s.fanart ||= im.fanart;
+    const box = $(`.card[data-id="${id}"] .poster`);
+    if (box && !box.querySelector('img')) box.insertAdjacentHTML('afterbegin', `<img src="${esc(s.poster)}" alt="" onerror="this.remove()">`);
+  }).catch((err) => {
+    setTimeout(() => {
+      const card = $(`.card[data-id="${id}"]`);
+      if (card && !lib.shows.find((x) => x.trakt === id)?.poster) posterObserver.observe(card);
+    }, ((err.retryAfter || 30) + 1) * 1000);
+  }).finally(() => posterLoads.delete(id));
+  posterLoads.set(id, p);
+  return p;
+}
+
+// ---------- épisodes à voir (séries en cours) ----------
+
+// id -> { episodes, index }, 'error', ou une promesse pendant le chargement.
+const nextEps = new Map();
+
+function nextHtml(n) {
+  if (n === 'error') return '<div class="still"></div><div class="nextmeta">En attente de Trakt…</div>';
+  if (!n || n instanceof Promise) return '<div class="still"></div><div class="nextmeta">Chargement…</div>';
+  const ep = n.episodes[n.index];
+  if (!ep) return '';
+  const label = code(ep.season, ep.number);
+  const left = n.episodes.filter(toWatch);
+  return `<div class="still">
+      ${ep.image ? `<img draggable="false" src="${esc(ep.image)}" alt="" onerror="this.remove()">` : ''}
+      <span class="ph">${label}</span>
+      <span class="count">${left.indexOf(ep) + 1}/${left.length}</span>
+    </div>
+    <div class="nextmeta" title="${esc(ep.title || '')}"><b>${label}</b> ${esc(ep.title || `Épisode ${ep.number}`)}</div>`;
+}
+
+async function loadNext(id) {
+  if (nextEps.has(id)) return;
+  const pending = api(`/api/shows/${id}/next`).catch((err) => {
+    // Nouvel essai automatique quand Trakt limite les requêtes ou est injoignable.
+    setTimeout(() => {
+      if (nextEps.get(id) === 'error') { nextEps.delete(id); loadNext(id); }
+    }, ((err.retryAfter || 30) + 1) * 1000);
+    return 'error';
+  });
+  nextEps.set(id, pending);
+  const n = await pending;
+  if (nextEps.get(id) !== pending) return; // bibliothèque rechargée entre-temps
+  nextEps.set(id, n);
+  const el = $(`[data-next="${id}"]`);
+  if (el) el.innerHTML = nextHtml(n);
+}
+
+const toWatch = (ep) => ep.aired && !ep.watched;
+
+// Position suivante dans ce sens, ou -1. Les vignettes (onlyToWatch) sautent
+// les épisodes déjà vus ou pas encore diffusés ; la fiche les parcourt tous.
+function stepIndex(n, step, onlyToWatch) {
+  for (let i = n.index + step; i >= 0 && i < n.episodes.length; i += step) {
+    if (!onlyToWatch || toWatch(n.episodes[i])) return i;
+  }
+  return -1;
+}
+
+// step : +1 = épisode suivant, -1 = précédent.
+function moveNext(id, step) {
+  const inDialog = epDlg.open;
+  const card = nextEps.get(id);
+  const n = inDialog ? epView : card;
+  if (!n?.episodes) return;
+  const to = stepIndex(n, step, !inDialog);
+  if (to < 0) return;
+  n.index = to;
+  const slide = (el) => {
+    el.classList.remove('from-left', 'from-right');
+    void el.offsetWidth; // relance l'animation
+    el.classList.add(step > 0 ? 'from-right' : 'from-left');
+  };
+  const el = $(`[data-next="${id}"]`);
+  // La vignette d'où vient la fiche la suit, mais seulement sur les épisodes à voir.
+  const follow = inDialog && n.fromCard && toWatch(n.episodes[to]);
+  if (follow) card.index = to;
+  if (el && (follow || !inDialog)) { el.innerHTML = nextHtml(card); slide(el); }
+  if (inDialog) { fillEpisode(id); slide($('#epContent')); }
+  const ahead = n.episodes[stepIndex(n, step, !inDialog)]?.image;
+  if (ahead) new Image().src = ahead;
+}
+
+// Écouteurs posés une fois sur la grille et la fiche : ils survivent aux re-rendus.
+const grid = $('#grid');
+const epDlg = $('#epDetail');
+const nextTarget = (e) => e.target.closest?.('.nextep');
+// Série visée par un geste : celle de la vignette, ou celle de la fiche ouverte.
+const swipeId = (e) => e.target.closest?.('.comments') ? null : Number((epDlg.contains(e.target) ? epDlg : nextTarget(e))?.dataset.next) || null;
+const SWIPE = 35; // px
+let drag = null;
+let swiped = false;
+
+document.addEventListener('pointerdown', (e) => {
+  swiped = false;
+  const id = swipeId(e);
+  // Le résumé reste sélectionnable : pas de glisser depuis le texte.
+  drag = id && e.button === 0 && e.target !== epDlg && !e.target.closest('.overview')
+    ? { id, x: e.clientX, y: e.clientY } : null;
+});
+window.addEventListener('pointerup', (e) => {
+  if (!drag) return;
+  const { id, x, y } = drag;
+  drag = null;
+  const dx = e.clientX - x;
+  if (Math.abs(dx) < SWIPE || Math.abs(dx) < Math.abs(e.clientY - y)) return;
+  swiped = true; // ce geste n'est pas un clic
+  moveNext(id, dx < 0 ? 1 : -1);
+});
+window.addEventListener('pointercancel', () => (drag = null));
+
+// Trackpad : un balayage à deux doigts = un épisode. Les événements d'inertie
+// qui suivent sont ignorés, sauf si la vitesse remonte (nouveau balayage).
+const wheel = { id: null, acc: 0, at: 0, last: 0, movedAt: 0, locked: false };
+function onWheel(e) {
+  const id = swipeId(e);
+  if (!id || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  const speed = Math.abs(e.deltaX);
+  const fresh = e.timeStamp - wheel.at > 150 || id !== wheel.id;
+  const again = wheel.locked && e.timeStamp - wheel.movedAt > 350 && speed > 15 && speed > wheel.last * 1.5;
+  if (fresh || again) { wheel.acc = 0; wheel.locked = false; }
+  Object.assign(wheel, { id, at: e.timeStamp, last: speed });
+  if (wheel.locked) return;
+  wheel.acc += e.deltaX;
+  if (Math.abs(wheel.acc) < SWIPE) return;
+  wheel.locked = true;
+  wheel.movedAt = e.timeStamp;
+  moveNext(id, wheel.acc > 0 ? 1 : -1);
+}
+grid.addEventListener('wheel', onWheel, { passive: false });
+epDlg.addEventListener('wheel', onWheel, { passive: false });
+
+grid.addEventListener('click', (e) => {
+  const el = nextTarget(e);
+  if (el && !swiped) openEpisode(Number(el.dataset.next));
+});
+grid.addEventListener('keydown', (e) => {
+  const el = nextTarget(e);
+  if (!el) return;
+  const id = Number(el.dataset.next);
+  if (e.key === 'ArrowRight') moveNext(id, 1);
+  else if (e.key === 'ArrowLeft') moveNext(id, -1);
+  else if (e.key === 'Enter' || e.key === ' ') openEpisode(id);
+  else return;
+  e.preventDefault();
+});
+
+epDlg.addEventListener('click', (e) => {
+  if (e.target.closest('.close') || (e.target === epDlg && !swiped)) epDlg.close();
+});
+document.addEventListener('keydown', (e) => {
+  if (!epDlg.open || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+  e.preventDefault();
+  moveNext(Number(epDlg.dataset.next), e.key === 'ArrowRight' ? 1 : -1);
+});
+
+// Épisodes parcourus par la fiche, avec sa propre position.
+let epView = null;
+
+function openEpisode(id, list = { ...nextEps.get(id), fromCard: true }) {
+  epView = list;
+  commentsOpen = false;
+  if (fillEpisode(id)) epDlg.showModal();
+}
+
+const TRAKT_LOGO = '<img class="trakt-logo" src="trakt.svg" alt="" draggable="false">';
+const traktBtn = (link, title) =>
+  `<a class="btn trakt" href="${esc(link)}" target="_blank" rel="noopener" title="${title}">${TRAKT_LOGO}trakt</a>`;
+
+function fillEpisode(id) {
+  const s = lib.shows.find((x) => x.trakt === id);
+  const n = epView;
+  const ep = n?.episodes?.[n.index];
+  if (!s || !ep) return false;
+  epDlg.dataset.next = id;
+  const link = `https://trakt.tv/shows/${s.slug}/seasons/${ep.season}/episodes/${ep.number}`;
+  epDlg.innerHTML = `
+    <button class="close" aria-label="Fermer">✕</button>
+    <div class="ep-main">
+    <div id="epContent">
+    <div class="still">
+      <span class="count">${n.index + 1}/${n.episodes.length}</span>
+      ${ep.image || s.fanart ? `<img draggable="false" src="${esc(ep.image || s.fanart)}" alt="" onerror="this.remove()">` : ''}
+    </div>
+    <div class="ep-body">
+      <div class="ep-head">
+        <div>
+          <p class="muted ep-show">${esc(s.title)} · Saison ${ep.season}, épisode ${ep.number}</p>
+          <h2>${esc(ep.title || `Épisode ${ep.number}`)}</h2>
+        </div>
+        <div class="ep-actions">
+          <button class="btn" id="commentsBtn" aria-expanded="${commentsOpen}">Commentaires</button>
+          ${traktBtn(link, 'Voir l’épisode sur Trakt')}
+        </div>
+      </div>
+      <div class="facts">
+        <div><b>${code(ep.season, ep.number)}</b>épisode</div>
+        <div><b>${fmtDate(ep.firstAired)}</b>diffusion</div>
+        <div><b>${ep.runtime ? `${ep.runtime} min` : '—'}</b>durée</div>
+        <div><b>${ep.rating ? ep.rating.toFixed(1) : '—'}</b>note Trakt${ep.votes ? ` (${nf.format(ep.votes)} votes)` : ''}</div>
+      </div>
+      <p class="overview">${esc(ep.overview || 'Pas de résumé disponible.')}</p>
+    </div>
+    </div>
+    </div>
+    ${commentsOpen ? '<aside class="comments" tabindex="0" aria-label="Commentaires"></aside>' : ''}`;
+  epDlg.classList.toggle('with-comments', commentsOpen);
+  epDlg.scrollTop = 0;
+  clearTimeout(commentsTimer);
+  // Petit délai : en balayant vite, on ne charge que l'épisode où l'on s'arrête.
+  if (commentsOpen) {
+    const panel = epDlg.querySelector('.comments');
+    panel.innerHTML = `${commentsHead()}<p class="muted"><span class="spinner"></span> Chargement…</p>`;
+    commentsTimer = setTimeout(() => loadComments(panel, id, ep), 250);
+  }
+  return true;
+}
+
+// ---------- commentaires Trakt d'un épisode ----------
+
+let commentsOpen = false;
+let commentsTimer;
+let commentsSort = store.get('commentsSort', 'oldest') === 'newest' ? 'newest' : 'oldest';
+
+const commentsHead = (total = '') => `<div class="comments-head">
+    <h3>Commentaires <span class="muted">${total}</span></h3>
+    <button class="btn mini" id="commentsSort" title="Inverser le tri">${commentsSort === 'oldest' ? '↑ Plus anciens d’abord' : '↓ Plus récents d’abord'}</button>
+  </div>`;
+
+epDlg.addEventListener('click', (e) => {
+  const hidden = e.target.closest('.spoiler:not(.shown)');
+  if (hidden) { hidden.classList.add('shown'); hidden.removeAttribute('role'); hidden.removeAttribute('tabindex'); return; }
+  if (e.target.closest('#commentsSort')) {
+    commentsSort = commentsSort === 'oldest' ? 'newest' : 'oldest';
+    store.set('commentsSort', commentsSort);
+    fillEpisode(Number(epDlg.dataset.next));
+    $('#commentsSort').focus();
+    return;
+  }
+  if (!e.target.closest('#commentsBtn')) return;
+  commentsOpen = !commentsOpen;
+  fillEpisode(Number(epDlg.dataset.next));
+  $('#commentsBtn').focus();
+});
+epDlg.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('.spoiler')) e.target.click();
+});
+
+const spoilerHtml = (html) => `<span class="spoiler" role="button" tabindex="0" title="Spoiler : cliquer pour afficher">${html}</span>`;
+
+function commentHtml(c) {
+  // Passages [spoiler]…[/spoiler], ou commentaire entier signalé comme spoiler.
+  const text = c.spoiler
+    ? spoilerHtml(esc(c.text.replace(/\[\/?spoiler\]/gi, '')))
+    : esc(c.text).replace(/\[spoiler\]([\s\S]*?)\[\/spoiler\]/gi, (_, t) => spoilerHtml(t));
+  const info = [
+    c.likes && `♥ ${nf.format(c.likes)}`,
+    c.replies && `${c.replies} réponse${c.replies > 1 ? 's' : ''}`,
+  ].filter(Boolean).join(' · ');
+  return `<article class="comment">
+      <header>
+        <span class="avatar">${esc([...c.user][0].toUpperCase())}${c.avatar ? `<img loading="lazy" src="${esc(c.avatar)}" alt="" onerror="this.remove()">` : ''}</span>
+        <div><b>${esc(c.user)}</b><span class="muted">${fmtDate(c.date)}${c.review ? ' · Critique' : ''}</span></div>
+        ${c.rating ? `<span class="tag">★ ${c.rating}</span>` : ''}
+      </header>
+      <p>${text}</p>
+      ${info ? `<footer class="muted">${info}</footer>` : ''}
+    </article>`;
+}
+
+async function loadComments(panel, id, ep) {
+  let page = 1;
+  let pages = 1;
+  let busy = false;
+  const more = async () => {
+    if (busy || page > pages || !panel.isConnected) return;
+    busy = true;
+    try {
+      const r = await api(`/api/shows/${id}/seasons/${ep.season}/episodes/${ep.number}/comments?sort=${commentsSort}&page=${page}`);
+      pages = r.pages;
+      if (page === 1) {
+        panel.innerHTML = commentsHead(nf.format(r.total))
+          + (r.comments.length ? '' : '<p class="muted">Aucun commentaire sur cet épisode.</p>');
+      }
+      panel.insertAdjacentHTML('beforeend', r.comments.map(commentHtml).join(''));
+      page++;
+    } catch (err) {
+      panel.querySelector('.error')?.remove();
+      if (page === 1) panel.innerHTML = commentsHead();
+      panel.insertAdjacentHTML('beforeend', `<p class="error">${esc(err.message)}</p>`);
+      pages = 0; // pas de nouvel essai en boucle
+    } finally {
+      busy = false;
+    }
+  };
+  // La suite se charge en approchant du bas.
+  panel.addEventListener('scroll', () => {
+    if (panel.scrollHeight - panel.scrollTop - panel.clientHeight < 400) more();
+  });
+  await more();
+}
+
+// ---------- menu clic droit ----------
+
+const menu = document.createElement('div');
+menu.className = 'ctx';
+menu.setAttribute('role', 'menu');
+menu.hidden = true;
+document.body.append(menu);
+const closeMenu = () => (menu.hidden = true);
+document.addEventListener('click', (e) => { if (!menu.contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+window.addEventListener('scroll', closeMenu, { passive: true });
+window.addEventListener('resize', closeMenu);
+
+// Écran tactile : un appui long ouvre le même menu que le clic droit.
+let press = null;
+let pressed = false; // l'appui long n'est pas un clic
+document.addEventListener('pointerdown', () => (pressed = false), true);
+grid.addEventListener('pointerdown', (e) => {
+  const card = e.pointerType === 'touch' && e.target.closest('.card');
+  if (!card) return;
+  press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    pressed = true;
+    drag = null;
+    openMenu(Number(card.dataset.id), press.x, press.y, Boolean(nextTarget(e)));
+  }, 500) };
+});
+const endPress = () => clearTimeout(press?.timer);
+window.addEventListener('pointermove', (e) => {
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) endPress();
+});
+window.addEventListener('pointerup', endPress);
+window.addEventListener('pointercancel', endPress);
+window.addEventListener('click', (e) => {
+  if (!pressed || menu.contains(e.target)) return;
+  pressed = false;
+  e.stopPropagation();
+  e.preventDefault();
+}, true);
+
+// onThumb : le menu est ouvert sur la vignette d'épisode, pas sur l'affiche.
+function openMenu(id, x, y, onThumb) {
+  const s = lib.shows.find((v) => v.trakt === id);
+  const items = [];
+  const n = onThumb && nextEps.get(id);
+  const ep = n?.episodes?.[n.index];
+  if (ep && toWatch(ep) && !marking.has(id)) items.push(['Marquer comme vu', () => markWatched(s, ep)], null);
+  const started = s.watched > 0;
+  const left = !(s.aired > 0 && s.watched >= s.aired);
+  if (s.state === 'dropped' || (s.state === 'watchlist' && started)) items.push(['Reprendre', () => setState(s, 'watching')]);
+  if (left && (s.state === 'watching' || s.state === 'dropped')) items.push(['Mettre dans À voir', () => setState(s, 'watchlist')]);
+  if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push(['Abandonner', () => setState(s, 'dropped')]);
+  if (items.length && items.at(-1)) items.push(null);
+  items.push(['Voir la fiche', () => openDetail(id)]);
+  items.push(['Ouvrir sur Trakt', () => window.open(`https://trakt.tv/shows/${s.slug}`, '_blank', 'noopener'), TRAKT_LOGO]);
+
+  menu.innerHTML = `<div class="ctx-title">${esc(s.title)}${ep ? ` · ${code(ep.season, ep.number)}` : ''}</div>` + items.map((it, i) =>
+    it ? `<button role="menuitem" data-i="${i}">${it[2] || ''}${esc(it[0])}</button>` : '<hr>').join('');
+  menu.querySelectorAll('button').forEach((b) => (b.onclick = () => { closeMenu(); items[b.dataset.i][1](); }));
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, innerWidth - r.width - 8)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - r.height - 8)}px`;
+  menu.querySelector('button')?.focus();
+}
+
+const marking = new Set(); // séries dont un épisode est en cours d'envoi : évite un double visionnage
+
+async function markWatched(s, ep) {
+  marking.add(s.trakt);
+  $(`[data-next="${s.trakt}"]`)?.classList.add('busy');
+  try {
+    const r = await api(`/api/shows/${s.trakt}/episodes`, { method: 'POST', body: { add: [ep.trakt] } });
+    if (r.show) Object.assign(s, r.show);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    // Même après une erreur : Trakt a pu enregistrer l'épisode, on relit son état.
+    marking.delete(s.trakt);
+    nextEps.delete(s.trakt);
+    render();
+  }
+}
+
+// « À voir » et « Abandonnée » sont enregistrés chez Trakt.
+async function setState(s, state) {
+  try {
+    const r = await api(`/api/shows/${s.trakt}/state`, { method: 'POST', body: { state } });
+    if (r.show) Object.assign(s, r.show);
+    render();
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+// ---------- détail ----------
+
+async function openDetail(id) {
+  const s = lib.shows.find((x) => x.trakt === id);
+  if (!s.poster) await loadPoster(id);
+  const dlg = $('#detail');
+  const c = STATES[s.state].color;
+  const link = `https://trakt.tv/shows/${s.slug}`;
+  dlg.dataset.id = id;
+  dlg.innerHTML = `
+    <div class="hero" style="background-image:${s.fanart ? `url('${esc(s.fanart)}')` : 'none'}">
+      <button class="close" aria-label="Fermer">✕</button>
+    </div>
+    <div class="dbody" style="--c:${c}">
+      <div class="dside">
+        <div class="poster">${s.poster ? `<img src="${esc(s.poster)}" alt="">` : `<div class="ph">${esc(s.title)}</div>`}</div>
+        ${traktBtn(link, 'Voir la série sur Trakt')}
+      </div>
+      <div>
+        <h2>${esc(s.title)}</h2>
+        <div class="tags">
+          <span class="badge" style="position:static">${BADGE[s.state]}</span>
+          ${s.year ? `<span class="tag">${s.year}</span>` : ''}
+          ${s.network ? `<span class="tag">${esc(s.network)}</span>` : ''}
+          ${s.status ? `<span class="tag">${SHOW_STATUS[s.status] || esc(s.status)}</span>` : ''}
+          ${s.genres.slice(0, 4).map((g) => `<span class="tag">${esc(g)}</span>`).join('')}
+        </div>
+        <p class="overview">${esc(s.overview || '')}</p>
+        <div class="facts" id="facts">${factsHtml(s)}</div>
+      </div>
+      <div class="next" id="nextEp" hidden></div>
+      <div class="note" id="epNote" hidden></div>
+      <div class="seasons" id="seasons"><p class="muted"><span class="spinner"></span> Chargement des épisodes…</p></div>
+    </div>`;
+  dlg.querySelector('.close').onclick = () => dlg.close();
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  dlg.showModal();
+
+  try {
+    const eps = await api(`/api/shows/${id}/episodes`);
+    if (dlg.open && dlg.dataset.id === String(id)) renderEpisodes(s, eps);
+  } catch (err) {
+    $('#seasons').innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  }
+}
+
+function factsHtml(s) {
+  return `
+    <div><b>${s.watched}/${s.aired || '?'}</b>épisodes vus</div>
+    <div><b>${pct(s)} %</b>progression</div>
+    <div><b>${s.lastWatched ? fmtDate(s.lastWatched) : '—'}</b>dernier visionnage</div>
+    <div><b>${s.myRating ? `★ ${s.myRating}/10` : '—'}</b>ma note</div>
+    <div><b>${s.rating ? s.rating.toFixed(1) : '—'}</b>note Trakt</div>`;
+}
+
+const code = (s, e) => `S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
+const openSeasons = new Set(); // saisons dépliées, conservées entre deux rendus
+
+function renderEpisodes(s, data) {
+  const note = $('#epNote');
+  if (!data.canEdit) {
+    note.innerHTML = '<a href="#" id="epLogin">Connecte-toi à Trakt</a> pour cocher des épisodes.';
+    $('#epLogin').onclick = (e) => { e.preventDefault(); login(); };
+    show('#epNote', true);
+  } else show('#epNote', false);
+
+  if (data.next) {
+    $('#nextEp').innerHTML = `<b>Prochain épisode :</b> ${code(data.next.season, data.next.number)}${data.next.title ? ` — ${esc(data.next.title)}` : ''}`;
+    show('#nextEp', true);
+  } else show('#nextEp', false);
+
+  const dis = data.canEdit ? '' : 'disabled';
+  $('#seasons').innerHTML = data.seasons.map((se) => {
+    const aired = se.episodes.filter((e) => e.aired);
+    const seen = aired.filter((e) => e.watched).length;
+    const p = aired.length ? Math.round((seen / aired.length) * 100) : 0;
+    const all = aired.length > 0 && seen === aired.length;
+    const key = `${s.trakt}:${se.number}`;
+    return `<details class="season-block" data-key="${key}" ${openSeasons.has(key) ? 'open' : ''}>
+      <summary class="season">
+        <span>Saison ${se.number}</span>
+        <div class="bar"><i style="width:${p}%"></i></div>
+        <span>${seen}/${aired.length}</span>
+        <button class="btn mini" data-season="${se.number}" data-all="${all ? 0 : 1}" ${dis || (aired.length ? '' : 'disabled')}>${all ? 'Tout décocher' : 'Tout cocher'}</button>
+      </summary>
+      <ul class="eps">
+        ${se.episodes.map((e) => `<li class="${e.aired ? '' : 'future'}">
+          <div class="eprow">
+            <input type="checkbox" aria-label="${code(se.number, e.number)} vu" data-ep="${e.trakt}" ${e.watched ? 'checked' : ''} ${dis || (e.aired ? '' : 'disabled')}>
+            <button class="epopen" data-open="${e.trakt}">
+            <span class="epcode">${code(se.number, e.number)}</span>
+            <span class="eptitle">${esc(e.title || `Épisode ${e.number}`)}</span>
+            <span class="epdate">${e.firstAired ? fmtDate(e.firstAired) : 'date inconnue'}</span>
+            </button>
+          </div>
+        </li>`).join('')}
+      </ul>
+    </details>`;
+  }).join('') || '<p class="muted">Aucun épisode listé.</p>';
+
+  const root = $('#seasons');
+  root.querySelectorAll('details').forEach((d) => (d.ontoggle = () => {
+    d.open ? openSeasons.add(d.dataset.key) : openSeasons.delete(d.dataset.key);
+  }));
+  const episodes = data.seasons.flatMap((se) => se.episodes.map((e) => ({ ...e, season: se.number })));
+  root.querySelectorAll('button[data-open]').forEach((b) => (b.onclick = () => {
+    openEpisode(s.trakt, { episodes, index: episodes.findIndex((e) => e.trakt === Number(b.dataset.open)) });
+  }));
+  if (!data.canEdit) return;
+
+  root.querySelectorAll('input[data-ep]').forEach((cb) => (cb.onchange = () => {
+    const ep = Number(cb.dataset.ep);
+    sync(s, cb.checked ? { add: [ep] } : { remove: [ep] });
+  }));
+  root.querySelectorAll('button[data-season]').forEach((b) => (b.onclick = (e) => {
+    e.preventDefault(); // ne pas replier la saison
+    const se = data.seasons.find((x) => x.number === Number(b.dataset.season));
+    const add = b.dataset.all === '1';
+    const ids = se.episodes.filter((ep) => ep.aired && ep.watched !== add).map((ep) => ep.trakt);
+    if (!add && !confirm(`Retirer les ${ids.length} épisodes de la saison ${se.number} de ton historique Trakt ?`)) return;
+    sync(s, add ? { add: ids } : { remove: ids });
+  }));
+}
+
+async function sync(s, body) {
+  const root = $('#seasons');
+  root.classList.add('busy');
+  root.querySelectorAll('input, button').forEach((el) => (el.disabled = true));
+  try {
+    const r = await api(`/api/shows/${s.trakt}/episodes`, { method: 'POST', body });
+    if (r.show) Object.assign(s, r.show);
+    nextEps.delete(s.trakt);
+    $('#facts').innerHTML = factsHtml(s);
+    const badge = $('#detail .tags .badge');
+    badge.textContent = BADGE[s.state];
+    badge.style.setProperty('--c', STATES[s.state].color);
+    renderEpisodes(s, r.episodes);
+    render();
+  } catch (err) {
+    alert(err.message);
+    const eps = await api(`/api/shows/${s.trakt}/episodes`).catch(() => null);
+    if (eps) renderEpisodes(s, eps);
+  } finally {
+    root.classList.remove('busy');
+  }
+}
+
+async function start() {
+  const authError = await finishLogin(() => {
+    $('#error').textContent = 'Trakt ne répond pas encore : la connexion va se terminer automatiquement, laisse l’app ouverte.';
+    show('#error', true);
+  });
+  show('#error', false);
+  if (authError) { $('#authError').textContent = authError; show('#authError', true); }
+  await init();
+}
+start().catch((err) => { $('#error').textContent = err.message; show('#error', true); });
