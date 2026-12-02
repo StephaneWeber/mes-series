@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f6f5f3" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
-  <meta name="apple-mobile-web-app-title" content="Séries">
+  <meta name="apple-mobile-web-app-title" content="TraktDashboard">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-180.png">
   <meta name="robots" content="noindex">
-  <title>Mes séries Trakt</title>
+  <title>TraktDashboard</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23e5484d'/><path d='M9 11h14M16 11v12' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -19,44 +19,52 @@
     <div class="brand">
       <span class="logo" aria-hidden="true"></span>
       <div>
-        <h1>Mes séries</h1>
+        <h1>TraktDashboard</h1>
         <p class="sub" id="who"></p>
       </div>
     </div>
     <div class="actions">
-      <button class="btn ghost" id="refreshBtn" hidden title="Recharger depuis Trakt" aria-label="Actualiser">↻<span> Actualiser</span></button>
-      <button class="btn ghost" id="settingsBtn" title="Réglages">Réglages</button>
+      <button class="btn ghost" id="refreshBtn" hidden title="Reload from Trakt" data-fr-title="Recharger depuis Trakt" aria-label="Refresh" data-fr-aria-label="Actualiser">↻<span data-fr=" Actualiser"> Refresh</span></button>
+      <button class="btn ghost" id="settingsBtn" data-fr="Réglages">Settings</button>
     </div>
   </header>
 
   <main>
     <!-- Écran de configuration -->
     <section id="setup" class="panel" hidden>
-      <h2>Connexion à Trakt</h2>
+      <div class="form">
+        <label><span data-fr="Langue">Language</span>
+          <select id="lang">
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+          </select>
+        </label>
+      </div>
+      <hr>
+      <h2 data-fr="Connexion à Trakt">Connect to Trakt</h2>
       <p class="muted">
-        Crée une application sur
+        <span data-fr="Crée une application sur">Create an application on</span>
         <a href="https://developer.trakt.tv/apps" target="_blank" rel="noopener">developer.trakt.tv/apps</a>
-        (nom libre, Redirect URI : <code id="redirectUri"></code>), puis colle ici son Client ID.
-        Ces valeurs restent sur cet appareil.
+        <span data-fr="(nom libre, Redirect URI :">(any name, Redirect URI:</span> <code id="redirectUri"></code><span data-fr="), puis colle ici son Client ID. Ces valeurs restent sur cet appareil.">), then paste its Client ID here. These values stay on this device.</span>
       </p>
       <form id="configForm" class="form">
         <label>Client ID
           <input name="client_id" autocomplete="off" required>
         </label>
-        <label>Nom d’utilisateur Trakt <span class="muted">(optionnel — profil public sans connexion)</span>
+        <label><span><span data-fr="Nom d’utilisateur Trakt">Trakt username</span> <span class="muted" data-fr="(optionnel — profil public sans connexion)">(optional — public profile without signing in)</span></span>
           <input name="username" autocomplete="off">
         </label>
         <div class="row">
-          <button class="btn primary" type="submit">Enregistrer</button>
-          <button class="btn ghost" type="button" id="logoutBtn" hidden>Se déconnecter de Trakt</button>
+          <button class="btn primary" type="submit" data-fr="Enregistrer">Save</button>
+          <button class="btn ghost" type="button" id="logoutBtn" data-fr="Se déconnecter de Trakt" hidden>Sign out of Trakt</button>
         </div>
       </form>
 
       <div id="loginBox" hidden>
         <hr>
-        <h3>Autoriser l’accès à ton compte</h3>
-        <p class="muted">La connexion permet de cocher tes épisodes vus et donne accès aux séries abandonnées.</p>
-        <button class="btn primary" type="button" id="loginBtn">Se connecter avec Trakt</button>
+        <h3 data-fr="Autoriser l’accès à ton compte">Allow access to your account</h3>
+        <p class="muted" data-fr="La connexion permet de cocher tes épisodes vus et donne accès aux séries abandonnées.">Signing in lets you tick watched episodes and gives access to dropped shows.</p>
+        <button class="btn primary" type="button" id="loginBtn" data-fr="Se connecter avec Trakt">Sign in with Trakt</button>
         <p class="error" id="authError" hidden></p>
       </div>
     </section>
@@ -64,31 +72,31 @@
     <!-- Tableau de bord -->
     <section id="dashboard" hidden>
       <div class="notice" id="publicNote" hidden>
-        <span>Tu n’es pas connecté à Trakt sur cet appareil : les séries abandonnées apparaissent dans les autres catégories et tu ne peux rien modifier.</span>
-        <button class="btn primary" type="button" id="noteLogin">Se connecter</button>
+        <span data-fr="Tu n’es pas connecté à Trakt sur cet appareil : les séries abandonnées apparaissent dans les autres catégories et tu ne peux rien modifier.">You are not signed in to Trakt on this device: dropped shows appear in the other categories and you cannot change anything.</span>
+        <button class="btn primary" type="button" id="noteLogin" data-fr="Se connecter">Sign in</button>
       </div>
       <div class="stats" id="stats"></div>
 
       <div class="toolbar">
         <div class="chips" id="chips" role="tablist"></div>
         <div class="controls">
-          <input type="search" id="search" placeholder="Rechercher une série…" aria-label="Rechercher">
-          <select id="sort" aria-label="Trier">
-            <option value="last">Dernier visionnage</option>
-            <option value="title">Titre</option>
-            <option value="year">Année</option>
-            <option value="progress">Progression</option>
-            <option value="remaining">Épisodes restants</option>
-            <option value="rating">Ma note</option>
+          <input type="search" id="search" placeholder="Search shows…" data-fr-placeholder="Rechercher une série…" aria-label="Search" data-fr-aria-label="Rechercher">
+          <select id="sort" aria-label="Sort" data-fr-aria-label="Trier">
+            <option value="last" data-fr="Dernier visionnage">Last watched</option>
+            <option value="title" data-fr="Titre">Title</option>
+            <option value="year" data-fr="Année">Year</option>
+            <option value="progress" data-fr="Progression">Progress</option>
+            <option value="remaining" data-fr="Épisodes restants">Episodes left</option>
+            <option value="rating" data-fr="Ma note">My rating</option>
           </select>
         </div>
       </div>
 
       <div class="grid" id="grid"></div>
-      <p class="empty" id="empty" hidden>Aucune série ne correspond.</p>
+      <p class="empty" id="empty" data-fr="Aucune série ne correspond." hidden>No matching shows.</p>
     </section>
 
-    <div id="loading" class="loading" hidden><span class="spinner"></span> Chargement de ta bibliothèque Trakt…</div>
+    <div id="loading" class="loading" hidden><span class="spinner"></span> <span data-fr="Chargement de ta bibliothèque Trakt…">Loading your Trakt library…</span></div>
     <div id="error" class="error" hidden></div>
   </main>
 

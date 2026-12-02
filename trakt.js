@@ -1,6 +1,8 @@
 // Toute la logique Trakt, partagée par l'app Mac et l'app iPhone : elle tourne
 // dans la page, sans serveur. Connexion et caches restent sur l'appareil.
 
+import { tr } from './i18n.js';
+
 const API = 'https://api.trakt.tv';
 const HOME = new URL('./', import.meta.url); // racine de l'app : « / », ou un sous-dossier sur GitHub Pages
 // À la racine d'un site, le serveur renvoie /auth/callback vers l'accueil ; GitHub
@@ -75,7 +77,7 @@ async function refreshToken(cfg) {
   });
   // Seul un refus de Trakt déconnecte ; une panne passagère garde la connexion.
   if (res.status === 400 || res.status === 401) { saveToken(null); return null; }
-  if (!res.ok) throw new TraktError(res.status, `Erreur Trakt ${res.status}`);
+  if (!res.ok) throw new TraktError(res.status, `${tr('Trakt error', 'Erreur Trakt')} ${res.status}`);
   saveToken({ ...(await res.json()), redirect_uri });
   return token.access_token;
 }
@@ -89,7 +91,7 @@ class TraktError extends Error {
 }
 
 // Lectures : 4 à la fois, et un nouvel essai sur une coupure ou une panne passagère.
-const LIMITED = 'Trakt ne répond pas (trop de requêtes ou réseau coupé).';
+const LIMITED = tr('Trakt is not responding (too many requests or no network).', 'Trakt ne répond pas (trop de requêtes ou réseau coupé).');
 const MAX_READS = 4;
 let reads = 0;
 let blockedUntil = 0; // Trakt limite : inutile d'insister avant cette heure
@@ -127,12 +129,12 @@ async function trakt(cfg, pathname, { auth = false } = {}) {
   const res = await get(API + pathname, headers);
   if (!res.ok) {
     const msg = {
-      401: 'Non autorisé : reconnecte-toi à Trakt ou vérifie le Client ID.',
-      403: 'Accès refusé : Client ID invalide.',
-      404: 'Utilisateur introuvable.',
-      423: 'Compte Trakt verrouillé.',
-      429: 'Trop de requêtes vers Trakt, réessaie dans un instant.',
-    }[res.status] || `Erreur Trakt ${res.status}`;
+      401: tr('Not authorized: sign in to Trakt again or check the Client ID.', 'Non autorisé : reconnecte-toi à Trakt ou vérifie le Client ID.'),
+      403: tr('Access denied: invalid Client ID.', 'Accès refusé : Client ID invalide.'),
+      404: tr('User not found.', 'Utilisateur introuvable.'),
+      423: tr('Trakt account locked.', 'Compte Trakt verrouillé.'),
+      429: tr('Too many requests to Trakt, try again in a moment.', 'Trop de requêtes vers Trakt, réessaie dans un instant.'),
+    }[res.status] || `${tr('Trakt error', 'Erreur Trakt')} ${res.status}`;
     throw new TraktError(res.status, msg, res.status === 429 ? Number(res.headers.get('retry-after')) || 60 : undefined);
   }
   return { data: await res.json(), headers: res.headers };
@@ -174,13 +176,13 @@ function computeState(s) {
 
 async function traktPost(cfg, pathname, body) {
   const access = await validToken(cfg);
-  if (!access) throw new TraktError(401, 'Connecte-toi à Trakt (Réglages) pour modifier tes séries.');
+  if (!access) throw new TraktError(401, tr('Sign in to Trakt (Settings) to edit your shows.', 'Connecte-toi à Trakt (Réglages) pour modifier tes séries.'));
   const res = await fetch(API + pathname, {
     method: 'POST',
     headers: { ...baseHeaders(cfg), Authorization: `Bearer ${access}` },
     body: JSON.stringify(body),
-  }).catch(() => { throw new TraktError(0, `${LIMITED} Rien n’a été modifié, réessaie dans une minute.`); });
-  if (!res.ok) throw new TraktError(res.status, `Trakt a refusé la modification (${res.status}).`);
+  }).catch(() => { throw new TraktError(0, `${LIMITED} ${tr('Nothing was changed, try again in a minute.', 'Rien n’a été modifié, réessaie dans une minute.')}`); });
+  if (!res.ok) throw new TraktError(res.status, `${tr('Trakt refused the change', 'Trakt a refusé la modification')} (${res.status}).`);
   return res.json();
 }
 
@@ -250,7 +252,7 @@ async function fetchAllPages(cfg, base, opts) {
 async function buildLibrary(cfg) {
   const authed = Boolean(await validToken(cfg));
   const user = authed ? 'me' : encodeURIComponent(cfg.username);
-  if (!authed && !cfg.username) throw new TraktError(401, 'Connecte-toi à Trakt ou indique un nom d’utilisateur public.');
+  if (!authed && !cfg.username) throw new TraktError(401, tr('Sign in to Trakt or enter a public username.', 'Connecte-toi à Trakt ou indique un nom d’utilisateur public.'));
   const opt = { auth: authed };
   const ext = 'extended=full,images';
 
@@ -443,9 +445,9 @@ export async function finishLogin(onWait) {
   const pkce = local.get('pkce');
   local.del('pkce');
   history.replaceState(null, '', HOME.pathname);
-  if (params.get('error')) return 'Autorisation refusée sur Trakt.';
+  if (params.get('error')) return tr('Authorization denied on Trakt.', 'Autorisation refusée sur Trakt.');
   const code = params.get('code');
-  if (!code || !pkce || pkce.state !== params.get('state') || Date.now() - pkce.at > 10 * 60_000) return 'Connexion expirée, recommence.';
+  if (!code || !pkce || pkce.state !== params.get('state') || Date.now() - pkce.at > 10 * 60_000) return tr('Sign-in expired, please start again.', 'Connexion expirée, recommence.');
   const cfg = loadConfig();
   // Trakt peut bloquer l'échange quelques minutes : on insiste tant que le code est valable.
   const until = Date.now() + 8 * 60_000;
@@ -463,8 +465,8 @@ export async function finishLogin(onWait) {
       await kv.clear();
       return null;
     }
-    if (r && r.status !== 429 && r.status < 500) return `Trakt a refusé l’échange du code (${r.status}).`;
-    if (Date.now() > until) return 'Trakt n’a pas répondu à temps, recommence la connexion dans quelques minutes.';
+    if (r && r.status !== 429 && r.status < 500) return `${tr('Trakt refused the code exchange', 'Trakt a refusé l’échange du code')} (${r.status}).`;
+    if (Date.now() > until) return tr('Trakt did not respond in time, sign in again in a few minutes.', 'Trakt n’a pas répondu à temps, recommence la connexion dans quelques minutes.');
     onWait?.();
     await new Promise((res) => setTimeout(res, 20_000));
   }
@@ -495,7 +497,7 @@ export async function handle(method, url, body = {}) {
     return { ok: true };
   }
 
-  if (!cfg.client_id) throw new TraktError(400, 'Client ID Trakt manquant.');
+  if (!cfg.client_id) throw new TraktError(400, tr('Missing Trakt Client ID.', 'Client ID Trakt manquant.'));
 
   if (route === 'POST /api/logout') {
     if (token) {
@@ -564,7 +566,7 @@ export async function handle(method, url, body = {}) {
         likes: c.likes || 0,
         replies: c.replies || 0,
         rating: c.user_stats?.rating || c.user_rating || null,
-        user: c.user?.name || c.user?.username || 'Utilisateur Trakt',
+        user: c.user?.name || c.user?.username || tr('Trakt user', 'Utilisateur Trakt'),
         avatar: c.user?.images?.avatar?.full || null,
       })),
     };
@@ -576,12 +578,12 @@ export async function handle(method, url, body = {}) {
   if (ms && method === 'POST') {
     const id = Number(ms[1]);
     const { state } = body;
-    if (!['watching', 'watchlist', 'dropped'].includes(state)) throw new TraktError(400, 'État invalide.');
+    if (!['watching', 'watchlist', 'dropped'].includes(state)) throw new TraktError(400, tr('Invalid state.', 'État invalide.'));
     const entry = cache?.data.shows.find((s) => s.trakt === id);
-    if (!entry) throw new TraktError(404, 'Série introuvable : actualise la liste.');
+    if (!entry) throw new TraktError(404, tr('Show not found: refresh the list.', 'Série introuvable : actualise la liste.'));
     const post = async (pathname) => {
       const r = await traktPost(cfg, pathname, { shows: [{ ids: { trakt: id } }] });
-      if (r.not_found?.shows?.length && !pathname.endsWith('/remove')) throw new TraktError(404, 'Trakt n’a pas trouvé cette série.');
+      if (r.not_found?.shows?.length && !pathname.endsWith('/remove')) throw new TraktError(404, tr('Trakt could not find this show.', 'Trakt n’a pas trouvé cette série.'));
     };
     // On ajoute avant de retirer ; l'entrée suit chaque étape réussie.
     if (state === 'watchlist') { await post('/sync/watchlist'); entry.inWatchlist = true; entry.listedAt = new Date().toISOString(); }
@@ -619,5 +621,5 @@ export async function handle(method, url, body = {}) {
     return { show: entry || null, episodes };
   }
 
-  throw new TraktError(404, 'Route inconnue');
+  throw new TraktError(404, tr('Unknown route', 'Route inconnue'));
 }

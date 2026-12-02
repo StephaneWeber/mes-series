@@ -1,7 +1,7 @@
 {
-  "name": "Mes séries Trakt",
-  "short_name": "Séries",
-  "lang": "fr",
+  "name": "TraktDashboard",
+  "short_name": "TraktDashboard",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

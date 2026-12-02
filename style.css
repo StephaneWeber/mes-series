@@ -79,6 +79,7 @@ main { padding: 24px clamp(16px, 4vw, 40px) 60px; max-width: 1500px; margin: 0 a
 }
 .panel h2 { margin-top: 0; }
 .form { display: grid; gap: 14px; margin-top: 18px; }
+.panel > .form:first-child { margin-top: 0; }
 .form label { display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
 .form label .muted { font-weight: 400; }
 input, select {

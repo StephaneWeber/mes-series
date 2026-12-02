@@ -1,4 +1,5 @@
 import { handle, login, finishLogin } from './trakt.js';
+import { lang, locale, setLang, tr } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -6,17 +7,21 @@ const $ = (s) => document.querySelector(s);
 if (navigator.userAgent.includes('Electron')) document.documentElement.classList.add('mac-app');
 
 const STATES = {
-  all:       { label: 'Toutes' },
-  watching:  { label: 'En cours',   color: 'var(--st-watching)' },
-  uptodate:  { label: 'À jour',     color: 'var(--st-uptodate)' },
-  watchlist: { label: 'À voir',     color: 'var(--st-watchlist)' },
-  completed: { label: 'Terminées',  color: 'var(--st-completed)' },
-  dropped:   { label: 'Abandonnées', color: 'var(--st-dropped)' },
+  all:       { label: tr('All', 'Toutes') },
+  watching:  { label: tr('Watching', 'En cours'), color: 'var(--st-watching)' },
+  uptodate:  { label: tr('Up to date', 'À jour'), color: 'var(--st-uptodate)' },
+  watchlist: { label: tr('Watchlist', 'À voir'), color: 'var(--st-watchlist)' },
+  completed: { label: tr('Completed', 'Terminées'), color: 'var(--st-completed)' },
+  dropped:   { label: tr('Dropped', 'Abandonnées'), color: 'var(--st-dropped)' },
 };
-const BADGE = { watching: 'En cours', uptodate: 'À jour', completed: 'Terminée', dropped: 'Abandonnée', watchlist: 'À voir' };
+const BADGE = {
+  watching: tr('Watching', 'En cours'), uptodate: tr('Up to date', 'À jour'), completed: tr('Completed', 'Terminée'),
+  dropped: tr('Dropped', 'Abandonnée'), watchlist: tr('Watchlist', 'À voir'),
+};
 const SHOW_STATUS = {
-  'returning series': 'En production', continuing: 'En production', 'in production': 'En tournage',
-  planned: 'Prévue', upcoming: 'À venir', pilot: 'Pilote', canceled: 'Annulée', ended: 'Terminée',
+  'returning series': tr('Returning', 'En production'), continuing: tr('Returning', 'En production'),
+  'in production': tr('In production', 'En tournage'), planned: tr('Planned', 'Prévue'), upcoming: tr('Upcoming', 'À venir'),
+  pilot: tr('Pilot', 'Pilote'), canceled: tr('Canceled', 'Annulée'), ended: tr('Ended', 'Terminée'),
 };
 
 const store = {
@@ -31,8 +36,8 @@ let sortKey = store.get('sort', 'last');
 let query = '';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtDate = (d) => d ? new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-const nf = new Intl.NumberFormat('fr-FR');
+const fmtDate = (d) => d ? new Date(d).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const nf = new Intl.NumberFormat(locale);
 const pct = (s) => (s.aired ? Math.min(100, Math.round((s.watched / s.aired) * 100)) : 0);
 
 const api = (path, { method = 'GET', body } = {}) => handle(method, new URL(path, location.origin), body);
@@ -61,10 +66,12 @@ function openSetup() {
   show('#dashboard', false);
   show('#refreshBtn', false);
   show('#error', false);
-  $('#configForm').client_id.placeholder = status.configured ? 'déjà enregistré — laisser vide pour garder' : '';
+  $('#configForm').client_id.placeholder = status.configured ? tr('already saved — leave empty to keep it', 'déjà enregistré — laisser vide pour garder') : '';
   $('#configForm').client_id.required = !status.configured;
 }
 
+$('#lang').value = lang;
+$('#lang').onchange = (e) => setLang(e.target.value);
 $('#settingsBtn').onclick = () => ($('#setup').hidden ? openSetup() : init());
 
 $('#configForm').onsubmit = async (e) => {
@@ -97,14 +104,14 @@ async function loadLibrary(refresh = false) {
     lib = await api(`/api/shows${refresh ? '?refresh=1' : ''}`);
     nextEps.clear();
     const u = lib.user || {};
-    $('#who').textContent = `${u.name || u.username || ''}${u.username ? ` · @${u.username}` : ''} · ${lib.shows.length} séries`;
+    $('#who').textContent = `${u.name || u.username || ''}${u.username ? ` · @${u.username}` : ''} · ${lib.shows.length} ${tr('shows', 'séries')}`;
     show('#dashboard', true);
     show('#publicNote', !lib.authed);
     show('#refreshBtn', true);
     render();
   } catch (err) {
     $('#error').textContent = err.retryAfter
-      ? `${err.message} Nouvel essai automatique dans ${err.retryAfter} s.`
+      ? `${err.message} ${tr(`Retrying automatically in ${err.retryAfter} s.`, `Nouvel essai automatique dans ${err.retryAfter} s.`)}`
       : err.message;
     if (err.retryAfter) retryTimer = setTimeout(() => loadLibrary(refresh), (err.retryAfter + 1) * 1000);
     show('#error', true);
@@ -143,11 +150,11 @@ function renderStats() {
   const days = minutes / 1440;
   const hours = nf.format(Math.round(minutes / 60));
   const items = [
-    [nf.format(followed.length), 'séries', 'Séries suivies'],
-    [nf.format(eps), 'ép. vus', 'Épisodes vus'],
-    [days >= 1 ? `${nf.format(Math.round(days))} j` : `${hours} h`, 'à l’écran', `Environ ${hours} h devant l’écran`],
-    [nf.format(s.filter((x) => x.state === 'completed').length), 'terminées', 'Séries terminées'],
-    [nf.format(remaining), 'en retard', 'Épisodes en retard (séries en cours)'],
+    [nf.format(followed.length), tr('shows', 'séries'), tr('Shows followed', 'Séries suivies')],
+    [nf.format(eps), tr('ep. seen', 'ép. vus'), tr('Episodes watched', 'Épisodes vus')],
+    [days >= 1 ? `${nf.format(Math.round(days))} ${tr('d', 'j')}` : `${hours} h`, tr('on screen', 'à l’écran'), tr(`About ${hours} h of viewing`, `Environ ${hours} h devant l’écran`)],
+    [nf.format(s.filter((x) => x.state === 'completed').length), tr('completed', 'terminées'), tr('Shows completed', 'Séries terminées')],
+    [nf.format(remaining), tr('behind', 'en retard'), tr('Episodes left to watch (shows in progress)', 'Épisodes en retard (séries en cours)')],
   ];
   $('#stats').innerHTML = items.map(([b, l, title]) => `<div class="stat" title="${title}"><b>${b}</b><span>${l}</span></div>`).join('');
 }
@@ -168,7 +175,7 @@ function renderChips() {
 
 const SORTERS = {
   last: (a, b) => (Date.parse(b.lastWatched || b.listedAt || 0) || 0) - (Date.parse(a.lastWatched || a.listedAt || 0) || 0),
-  title: (a, b) => a.title.localeCompare(b.title, 'fr', { sensitivity: 'base' }),
+  title: (a, b) => a.title.localeCompare(b.title, locale, { sensitivity: 'base' }),
   year: (a, b) => (b.year || 0) - (a.year || 0),
   progress: (a, b) => pct(b) - pct(a),
   remaining: (a, b) => (b.aired - b.watched) - (a.aired - a.watched),
@@ -179,13 +186,13 @@ function renderGrid() {
   const list = lib.shows
     .filter((s) => filter === 'all' || s.state === filter)
     .filter((s) => !query || s.title.toLowerCase().includes(query) || (s.network || '').toLowerCase().includes(query))
-    .sort((a, b) => SORTERS[sortKey](a, b) || a.title.localeCompare(b.title, 'fr'));
+    .sort((a, b) => SORTERS[sortKey](a, b) || a.title.localeCompare(b.title, locale));
 
   show('#empty', list.length === 0);
   $('#grid').innerHTML = list.map((s) => {
     const c = STATES[s.state].color;
     const p = pct(s);
-    const right = s.state === 'watchlist' && !s.watched ? fmtDate(s.listedAt) : `${s.watched}/${s.aired || '?'} ép.`;
+    const right = s.state === 'watchlist' && !s.watched ? fmtDate(s.listedAt) : `${s.watched}/${s.aired || '?'} ${tr('ep.', 'ép.')}`;
     return `<div class="card" data-id="${s.trakt}" style="--c:${c}">
       <button class="cardmain">
       <div class="poster">
@@ -243,8 +250,8 @@ function loadPoster(id) {
 const nextEps = new Map();
 
 function nextHtml(n) {
-  if (n === 'error') return '<div class="still"></div><div class="nextmeta">En attente de Trakt…</div>';
-  if (!n || n instanceof Promise) return '<div class="still"></div><div class="nextmeta">Chargement…</div>';
+  if (n === 'error') return `<div class="still"></div><div class="nextmeta">${tr('Waiting for Trakt…', 'En attente de Trakt…')}</div>`;
+  if (!n || n instanceof Promise) return `<div class="still"></div><div class="nextmeta">${tr('Loading…', 'Chargement…')}</div>`;
   const ep = n.episodes[n.index];
   if (!ep) return '';
   const label = code(ep.season, ep.number);
@@ -254,7 +261,7 @@ function nextHtml(n) {
       <span class="ph">${label}</span>
       <span class="count">${left.indexOf(ep) + 1}/${left.length}</span>
     </div>
-    <div class="nextmeta" title="${esc(ep.title || '')}"><b>${label}</b> ${esc(ep.title || `Épisode ${ep.number}`)}</div>`;
+    <div class="nextmeta" title="${esc(ep.title || '')}"><b>${label}</b> ${esc(ep.title || epName(ep))}</div>`;
 }
 
 async function loadNext(id) {
@@ -404,7 +411,7 @@ function fillEpisode(id) {
   epDlg.dataset.next = id;
   const link = `https://trakt.tv/shows/${s.slug}/seasons/${ep.season}/episodes/${ep.number}`;
   epDlg.innerHTML = `
-    <button class="close" aria-label="Fermer">✕</button>
+    <button class="close" aria-label="${tr('Close', 'Fermer')}">✕</button>
     <div class="ep-main">
     <div id="epContent">
     <div class="still">
@@ -414,32 +421,32 @@ function fillEpisode(id) {
     <div class="ep-body">
       <div class="ep-head">
         <div>
-          <p class="muted ep-show">${esc(s.title)} · Saison ${ep.season}, épisode ${ep.number}</p>
-          <h2>${esc(ep.title || `Épisode ${ep.number}`)}</h2>
+          <p class="muted ep-show">${esc(s.title)} · ${tr('Season', 'Saison')} ${ep.season}, ${tr('episode', 'épisode')} ${ep.number}</p>
+          <h2>${esc(ep.title || epName(ep))}</h2>
         </div>
         <div class="ep-actions">
-          <button class="btn" id="commentsBtn" aria-expanded="${commentsOpen}">Commentaires</button>
-          ${traktBtn(link, 'Voir l’épisode sur Trakt')}
+          <button class="btn" id="commentsBtn" aria-expanded="${commentsOpen}">${tr('Comments', 'Commentaires')}</button>
+          ${traktBtn(link, tr('View episode on Trakt', 'Voir l’épisode sur Trakt'))}
         </div>
       </div>
       <div class="facts">
-        <div><b>${code(ep.season, ep.number)}</b>épisode</div>
-        <div><b>${fmtDate(ep.firstAired)}</b>diffusion</div>
-        <div><b>${ep.runtime ? `${ep.runtime} min` : '—'}</b>durée</div>
-        <div><b>${ep.rating ? ep.rating.toFixed(1) : '—'}</b>note Trakt${ep.votes ? ` (${nf.format(ep.votes)} votes)` : ''}</div>
+        <div><b>${code(ep.season, ep.number)}</b>${tr('episode', 'épisode')}</div>
+        <div><b>${fmtDate(ep.firstAired)}</b>${tr('aired', 'diffusion')}</div>
+        <div><b>${ep.runtime ? `${ep.runtime} min` : '—'}</b>${tr('runtime', 'durée')}</div>
+        <div><b>${ep.rating ? ep.rating.toFixed(1) : '—'}</b>${tr('Trakt rating', 'note Trakt')}${ep.votes ? ` (${nf.format(ep.votes)} votes)` : ''}</div>
       </div>
-      <p class="overview">${esc(ep.overview || 'Pas de résumé disponible.')}</p>
+      <p class="overview">${esc(ep.overview || tr('No summary available.', 'Pas de résumé disponible.'))}</p>
     </div>
     </div>
     </div>
-    ${commentsOpen ? '<aside class="comments" tabindex="0" aria-label="Commentaires"></aside>' : ''}`;
+    ${commentsOpen ? `<aside class="comments" tabindex="0" aria-label="${tr('Comments', 'Commentaires')}"></aside>` : ''}`;
   epDlg.classList.toggle('with-comments', commentsOpen);
   epDlg.scrollTop = 0;
   clearTimeout(commentsTimer);
   // Petit délai : en balayant vite, on ne charge que l'épisode où l'on s'arrête.
   if (commentsOpen) {
     const panel = epDlg.querySelector('.comments');
-    panel.innerHTML = `${commentsHead()}<p class="muted"><span class="spinner"></span> Chargement…</p>`;
+    panel.innerHTML = `${commentsHead()}<p class="muted"><span class="spinner"></span> ${tr('Loading…', 'Chargement…')}</p>`;
     commentsTimer = setTimeout(() => loadComments(panel, id, ep), 250);
   }
   return true;
@@ -452,8 +459,8 @@ let commentsTimer;
 let commentsSort = store.get('commentsSort', 'oldest') === 'newest' ? 'newest' : 'oldest';
 
 const commentsHead = (total = '') => `<div class="comments-head">
-    <h3>Commentaires <span class="muted">${total}</span></h3>
-    <button class="btn mini" id="commentsSort" title="Inverser le tri">${commentsSort === 'oldest' ? '↑ Plus anciens d’abord' : '↓ Plus récents d’abord'}</button>
+    <h3>${tr('Comments', 'Commentaires')} <span class="muted">${total}</span></h3>
+    <button class="btn mini" id="commentsSort" title="${tr('Reverse order', 'Inverser le tri')}">${commentsSort === 'oldest' ? tr('↑ Oldest first', '↑ Plus anciens d’abord') : tr('↓ Newest first', '↓ Plus récents d’abord')}</button>
   </div>`;
 
 epDlg.addEventListener('click', (e) => {
@@ -475,7 +482,7 @@ epDlg.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.matches('.spoiler')) e.target.click();
 });
 
-const spoilerHtml = (html) => `<span class="spoiler" role="button" tabindex="0" title="Spoiler : cliquer pour afficher">${html}</span>`;
+const spoilerHtml = (html) => `<span class="spoiler" role="button" tabindex="0" title="${tr('Spoiler: click to show', 'Spoiler : cliquer pour afficher')}">${html}</span>`;
 
 function commentHtml(c) {
   // Passages [spoiler]…[/spoiler], ou commentaire entier signalé comme spoiler.
@@ -484,12 +491,12 @@ function commentHtml(c) {
     : esc(c.text).replace(/\[spoiler\]([\s\S]*?)\[\/spoiler\]/gi, (_, t) => spoilerHtml(t));
   const info = [
     c.likes && `♥ ${nf.format(c.likes)}`,
-    c.replies && `${c.replies} réponse${c.replies > 1 ? 's' : ''}`,
+    c.replies && `${c.replies} ${c.replies > 1 ? tr('replies', 'réponses') : tr('reply', 'réponse')}`,
   ].filter(Boolean).join(' · ');
   return `<article class="comment">
       <header>
         <span class="avatar">${esc([...c.user][0].toUpperCase())}${c.avatar ? `<img loading="lazy" src="${esc(c.avatar)}" alt="" onerror="this.remove()">` : ''}</span>
-        <div><b>${esc(c.user)}</b><span class="muted">${fmtDate(c.date)}${c.review ? ' · Critique' : ''}</span></div>
+        <div><b>${esc(c.user)}</b><span class="muted">${fmtDate(c.date)}${c.review ? ` · ${tr('Review', 'Critique')}` : ''}</span></div>
         ${c.rating ? `<span class="tag">★ ${c.rating}</span>` : ''}
       </header>
       <p>${text}</p>
@@ -509,7 +516,7 @@ async function loadComments(panel, id, ep) {
       pages = r.pages;
       if (page === 1) {
         panel.innerHTML = commentsHead(nf.format(r.total))
-          + (r.comments.length ? '' : '<p class="muted">Aucun commentaire sur cet épisode.</p>');
+          + (r.comments.length ? '' : `<p class="muted">${tr('No comments on this episode.', 'Aucun commentaire sur cet épisode.')}</p>`);
       }
       panel.insertAdjacentHTML('beforeend', r.comments.map(commentHtml).join(''));
       page++;
@@ -574,15 +581,15 @@ function openMenu(id, x, y, onThumb) {
   const items = [];
   const n = onThumb && nextEps.get(id);
   const ep = n?.episodes?.[n.index];
-  if (ep && toWatch(ep) && !marking.has(id)) items.push(['Marquer comme vu', () => markWatched(s, ep)], null);
+  if (ep && toWatch(ep) && !marking.has(id)) items.push([tr('Mark as watched', 'Marquer comme vu'), () => markWatched(s, ep)], null);
   const started = s.watched > 0;
   const left = !(s.aired > 0 && s.watched >= s.aired);
-  if (s.state === 'dropped' || (s.state === 'watchlist' && started)) items.push(['Reprendre', () => setState(s, 'watching')]);
-  if (left && (s.state === 'watching' || s.state === 'dropped')) items.push(['Mettre dans À voir', () => setState(s, 'watchlist')]);
-  if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push(['Abandonner', () => setState(s, 'dropped')]);
+  if (s.state === 'dropped' || (s.state === 'watchlist' && started)) items.push([tr('Resume', 'Reprendre'), () => setState(s, 'watching')]);
+  if (left && (s.state === 'watching' || s.state === 'dropped')) items.push([tr('Move to Watchlist', 'Mettre dans À voir'), () => setState(s, 'watchlist')]);
+  if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push([tr('Drop', 'Abandonner'), () => setState(s, 'dropped')]);
   if (items.length && items.at(-1)) items.push(null);
-  items.push(['Voir la fiche', () => openDetail(id)]);
-  items.push(['Ouvrir sur Trakt', () => window.open(`https://trakt.tv/shows/${s.slug}`, '_blank', 'noopener'), TRAKT_LOGO]);
+  items.push([tr('View details', 'Voir la fiche'), () => openDetail(id)]);
+  items.push([tr('Open on Trakt', 'Ouvrir sur Trakt'), () => window.open(`https://trakt.tv/shows/${s.slug}`, '_blank', 'noopener'), TRAKT_LOGO]);
 
   menu.innerHTML = `<div class="ctx-title">${esc(s.title)}${ep ? ` · ${code(ep.season, ep.number)}` : ''}</div>` + items.map((it, i) =>
     it ? `<button role="menuitem" data-i="${i}">${it[2] || ''}${esc(it[0])}</button>` : '<hr>').join('');
@@ -634,12 +641,12 @@ async function openDetail(id) {
   dlg.dataset.id = id;
   dlg.innerHTML = `
     <div class="hero" style="background-image:${s.fanart ? `url('${esc(s.fanart)}')` : 'none'}">
-      <button class="close" aria-label="Fermer">✕</button>
+      <button class="close" aria-label="${tr('Close', 'Fermer')}">✕</button>
     </div>
     <div class="dbody" style="--c:${c}">
       <div class="dside">
         <div class="poster">${s.poster ? `<img src="${esc(s.poster)}" alt="">` : `<div class="ph">${esc(s.title)}</div>`}</div>
-        ${traktBtn(link, 'Voir la série sur Trakt')}
+        ${traktBtn(link, tr('View show on Trakt', 'Voir la série sur Trakt'))}
       </div>
       <div>
         <h2>${esc(s.title)}</h2>
@@ -655,7 +662,7 @@ async function openDetail(id) {
       </div>
       <div class="next" id="nextEp" hidden></div>
       <div class="note" id="epNote" hidden></div>
-      <div class="seasons" id="seasons"><p class="muted"><span class="spinner"></span> Chargement des épisodes…</p></div>
+      <div class="seasons" id="seasons"><p class="muted"><span class="spinner"></span> ${tr('Loading episodes…', 'Chargement des épisodes…')}</p></div>
     </div>`;
   dlg.querySelector('.close').onclick = () => dlg.close();
   dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
@@ -671,26 +678,27 @@ async function openDetail(id) {
 
 function factsHtml(s) {
   return `
-    <div><b>${s.watched}/${s.aired || '?'}</b>épisodes vus</div>
-    <div><b>${pct(s)} %</b>progression</div>
-    <div><b>${s.lastWatched ? fmtDate(s.lastWatched) : '—'}</b>dernier visionnage</div>
-    <div><b>${s.myRating ? `★ ${s.myRating}/10` : '—'}</b>ma note</div>
-    <div><b>${s.rating ? s.rating.toFixed(1) : '—'}</b>note Trakt</div>`;
+    <div><b>${s.watched}/${s.aired || '?'}</b>${tr('episodes watched', 'épisodes vus')}</div>
+    <div><b>${pct(s)}${tr('%', ' %')}</b>${tr('progress', 'progression')}</div>
+    <div><b>${s.lastWatched ? fmtDate(s.lastWatched) : '—'}</b>${tr('last watched', 'dernier visionnage')}</div>
+    <div><b>${s.myRating ? `★ ${s.myRating}/10` : '—'}</b>${tr('my rating', 'ma note')}</div>
+    <div><b>${s.rating ? s.rating.toFixed(1) : '—'}</b>${tr('Trakt rating', 'note Trakt')}</div>`;
 }
 
+const epName = (e) => `${tr('Episode', 'Épisode')} ${e.number}`;
 const code = (s, e) => `S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
 const openSeasons = new Set(); // saisons dépliées, conservées entre deux rendus
 
 function renderEpisodes(s, data) {
   const note = $('#epNote');
   if (!data.canEdit) {
-    note.innerHTML = '<a href="#" id="epLogin">Connecte-toi à Trakt</a> pour cocher des épisodes.';
+    note.innerHTML = tr('<a href="#" id="epLogin">Sign in to Trakt</a> to tick episodes.', '<a href="#" id="epLogin">Connecte-toi à Trakt</a> pour cocher des épisodes.');
     $('#epLogin').onclick = (e) => { e.preventDefault(); login(); };
     show('#epNote', true);
   } else show('#epNote', false);
 
   if (data.next) {
-    $('#nextEp').innerHTML = `<b>Prochain épisode :</b> ${code(data.next.season, data.next.number)}${data.next.title ? ` — ${esc(data.next.title)}` : ''}`;
+    $('#nextEp').innerHTML = `<b>${tr('Next episode:', 'Prochain épisode :')}</b> ${code(data.next.season, data.next.number)}${data.next.title ? ` — ${esc(data.next.title)}` : ''}`;
     show('#nextEp', true);
   } else show('#nextEp', false);
 
@@ -703,25 +711,25 @@ function renderEpisodes(s, data) {
     const key = `${s.trakt}:${se.number}`;
     return `<details class="season-block" data-key="${key}" ${openSeasons.has(key) ? 'open' : ''}>
       <summary class="season">
-        <span>Saison ${se.number}</span>
+        <span>${tr('Season', 'Saison')} ${se.number}</span>
         <div class="bar"><i style="width:${p}%"></i></div>
         <span>${seen}/${aired.length}</span>
-        <button class="btn mini" data-season="${se.number}" data-all="${all ? 0 : 1}" ${dis || (aired.length ? '' : 'disabled')}>${all ? 'Tout décocher' : 'Tout cocher'}</button>
+        <button class="btn mini" data-season="${se.number}" data-all="${all ? 0 : 1}" ${dis || (aired.length ? '' : 'disabled')}>${all ? tr('Untick all', 'Tout décocher') : tr('Tick all', 'Tout cocher')}</button>
       </summary>
       <ul class="eps">
         ${se.episodes.map((e) => `<li class="${e.aired ? '' : 'future'}">
           <div class="eprow">
-            <input type="checkbox" aria-label="${code(se.number, e.number)} vu" data-ep="${e.trakt}" ${e.watched ? 'checked' : ''} ${dis || (e.aired ? '' : 'disabled')}>
+            <input type="checkbox" aria-label="${code(se.number, e.number)} ${tr('watched', 'vu')}" data-ep="${e.trakt}" ${e.watched ? 'checked' : ''} ${dis || (e.aired ? '' : 'disabled')}>
             <button class="epopen" data-open="${e.trakt}">
             <span class="epcode">${code(se.number, e.number)}</span>
-            <span class="eptitle">${esc(e.title || `Épisode ${e.number}`)}</span>
-            <span class="epdate">${e.firstAired ? fmtDate(e.firstAired) : 'date inconnue'}</span>
+            <span class="eptitle">${esc(e.title || epName(e))}</span>
+            <span class="epdate">${e.firstAired ? fmtDate(e.firstAired) : tr('unknown date', 'date inconnue')}</span>
             </button>
           </div>
         </li>`).join('')}
       </ul>
     </details>`;
-  }).join('') || '<p class="muted">Aucun épisode listé.</p>';
+  }).join('') || `<p class="muted">${tr('No episodes listed.', 'Aucun épisode listé.')}</p>`;
 
   const root = $('#seasons');
   root.querySelectorAll('details').forEach((d) => (d.ontoggle = () => {
@@ -742,7 +750,7 @@ function renderEpisodes(s, data) {
     const se = data.seasons.find((x) => x.number === Number(b.dataset.season));
     const add = b.dataset.all === '1';
     const ids = se.episodes.filter((ep) => ep.aired && ep.watched !== add).map((ep) => ep.trakt);
-    if (!add && !confirm(`Retirer les ${ids.length} épisodes de la saison ${se.number} de ton historique Trakt ?`)) return;
+    if (!add && !confirm(tr(`Remove the ${ids.length} episodes of season ${se.number} from your Trakt history?`, `Retirer les ${ids.length} épisodes de la saison ${se.number} de ton historique Trakt ?`))) return;
     sync(s, add ? { add: ids } : { remove: ids });
   }));
 }
@@ -772,7 +780,7 @@ async function sync(s, body) {
 
 async function start() {
   const authError = await finishLogin(() => {
-    $('#error').textContent = 'Trakt ne répond pas encore : la connexion va se terminer automatiquement, laisse l’app ouverte.';
+    $('#error').textContent = tr('Trakt is not responding yet: sign-in will finish automatically, keep the app open.', 'Trakt ne répond pas encore : la connexion va se terminer automatiquement, laisse l’app ouverte.');
     show('#error', true);
   });
   show('#error', false);
