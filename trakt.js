@@ -40,6 +40,7 @@ const kv = {
   },
   get(k) { return this.run('readonly', (s) => s.get(k)); },
   set(k, v) { return this.run('readwrite', (s) => s.put(v, k)); },
+  del(k) { return this.run('readwrite', (s) => s.delete(k)); },
   clear() { return this.run('readwrite', (s) => s.clear()); },
 };
 
@@ -370,22 +371,28 @@ async function fetchEpisodeHistory(cfg, user, opt) {
     }
   }
   const pages = Math.min(Number(first.headers.get('x-pagination-page-count') || 1), 400);
-  const out = [...first.data];
+  const items = slim(first.data);
   let next = 2;
+  // Chaque page reçue est gardée : si Trakt bloque en route, l'essai suivant
+  // reprend là où on s'était arrêté au lieu de tout redemander.
   const worker = async () => {
     while (next <= pages) {
       const p = next++;
+      const kept = count ? await kv.get(`history-${p}`) : null;
+      if (kept && kept.owner === owner && kept.count === count) { items.push(...kept.items); continue; }
       const { data } = await trakt(cfg, `${base}&page=${p}`, opt);
-      out.push(...data);
+      const got = slim(data);
+      if (count) await kv.set(`history-${p}`, { owner, count, items: got });
+      items.push(...got);
     }
   };
-  await Promise.all(Array.from({ length: 5 }, worker));
-  const items = slim(out);
+  await Promise.all(Array.from({ length: 2 }, worker));
   // Le total annoncé par Trakt dépasse un peu le nombre d'entrées réellement livrées :
   // il sert seulement à repérer un changement.
   if (count) {
     historyCache = { owner, count, items };
     await kv.set('history', historyCache);
+    for (let p = 2; p <= pages; p++) await kv.del(`history-${p}`);
   }
   return items;
 }
