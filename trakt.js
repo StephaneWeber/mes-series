@@ -489,8 +489,10 @@ export async function handle(method, url, body = {}) {
   }
 
   if (route === 'POST /api/config') {
+    const client_id = (body.client_id ?? cfg.client_id).trim();
+    if (client_id !== cfg.client_id) saveToken(null); // une connexion n'est valable que pour son Client ID
     local.set('config', {
-      client_id: (body.client_id ?? cfg.client_id).trim(),
+      client_id,
       username: (body.username ?? cfg.username).trim(),
     });
     cache = null;

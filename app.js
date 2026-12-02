@@ -246,11 +246,11 @@ function loadPoster(id) {
 
 // ---------- épisodes à voir (séries en cours) ----------
 
-// id -> { episodes, index }, 'error', ou une promesse pendant le chargement.
+// id -> { episodes, index }, { error }, ou une promesse pendant le chargement.
 const nextEps = new Map();
 
 function nextHtml(n) {
-  if (n === 'error') return `<div class="still"></div><div class="nextmeta">${tr('Waiting for Trakt…', 'En attente de Trakt…')}</div>`;
+  if (n?.error) return `<div class="still"></div><div class="nextmeta" title="${esc(n.error)}">${esc(n.error)}</div>`;
   if (!n || n instanceof Promise) return `<div class="still"></div><div class="nextmeta">${tr('Loading…', 'Chargement…')}</div>`;
   const ep = n.episodes[n.index];
   if (!ep) return '';
@@ -267,11 +267,14 @@ function nextHtml(n) {
 async function loadNext(id) {
   if (nextEps.has(id)) return;
   const pending = api(`/api/shows/${id}/next`).catch((err) => {
+    // Refus de Trakt (Client ID, connexion…) : insister ne sert à rien et finit par nous faire bloquer.
+    if (err.status === 401 || err.status === 403) return { error: err.message };
     // Nouvel essai automatique quand Trakt limite les requêtes ou est injoignable.
+    const failed = { error: tr('Waiting for Trakt…', 'En attente de Trakt…') };
     setTimeout(() => {
-      if (nextEps.get(id) === 'error') { nextEps.delete(id); loadNext(id); }
+      if (nextEps.get(id) === failed) { nextEps.delete(id); loadNext(id); }
     }, ((err.retryAfter || 30) + 1) * 1000);
-    return 'error';
+    return failed;
   });
   nextEps.set(id, pending);
   const n = await pending;
