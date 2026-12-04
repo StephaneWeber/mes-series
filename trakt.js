@@ -98,14 +98,14 @@ let reads = 0;
 let blockedUntil = 0; // Trakt limite : inutile d'insister avant cette heure
 const queue = [];
 
-async function get(url, headers) {
+async function get(url, headers, fresh = false) {
   if (reads >= MAX_READS) await new Promise((r) => queue.push(r));
   else reads++;
   try {
     for (let i = 0; ; i++) {
       const wait = Math.ceil((blockedUntil - Date.now()) / 1000);
       if (wait > 0) throw new TraktError(429, LIMITED, wait);
-      const res = await fetch(url, { headers }).catch(() => null);
+      const res = await fetch(url, { headers, cache: fresh ? 'no-cache' : 'default' }).catch(() => null);
       if (res?.status === 429) blockedUntil = Date.now() + (Number(res.headers.get('retry-after')) || 60) * 1000;
       if (res && (res.status < 500 || i >= 1)) return res;
       if (i >= 1) {
@@ -121,13 +121,13 @@ async function get(url, headers) {
   }
 }
 
-async function trakt(cfg, pathname, { auth = false } = {}) {
+async function trakt(cfg, pathname, { auth = false, fresh = false } = {}) {
   const headers = baseHeaders(cfg);
   if (auth) {
     const access = await validToken(cfg);
     if (access) headers.Authorization = `Bearer ${access}`;
   }
-  const res = await get(API + pathname, headers);
+  const res = await get(API + pathname, headers, fresh);
   if (!res.ok) {
     const msg = {
       401: tr('Not authorized: sign in to Trakt again or check the Client ID.', 'Non autorisé : reconnecte-toi à Trakt ou vérifie le Client ID.'),
@@ -191,7 +191,9 @@ async function traktPost(cfg, pathname, body) {
 async function showEpisodes(cfg, id) {
   const authed = Boolean(await validToken(cfg));
   const [{ data: seasons }, progress] = await Promise.all([
-    trakt(cfg, `/shows/${id}/seasons?extended=full,episodes`),
+    // Trakt autorise 24 h de cache : sans revalidation, l'image d'un épisode
+    // ajoutée après sa sortie n'apparaîtrait pas.
+    trakt(cfg, `/shows/${id}/seasons?extended=full,episodes`, { fresh: true }),
     authed
       ? trakt(cfg, `/shows/${id}/progress/watched?hidden=false&specials=false`, { auth: true }).then((r) => r.data)
       : Promise.resolve(null),
