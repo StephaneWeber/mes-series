@@ -205,7 +205,7 @@ async function showEpisodes(cfg, id) {
     for (const [sn, set] of episodeSets.get(id) || []) for (const en of set) done.set(`${sn}:${en}`, true);
   }
   const now = Date.now();
-  return {
+  const result = {
     canEdit: authed,
     next: progress?.next_episode || null,
     progress,
@@ -227,6 +227,19 @@ async function showEpisodes(cfg, id) {
       })),
     })),
   };
+  fixAired(id, result.seasons);
+  return result;
+}
+
+// Trakt compte parfois comme diffusé un épisode qui ne sort que dans quelques jours
+// (15/16 alors que 15 seulement sont sortis) : on recompte d'après les dates.
+function fixAired(id, seasons) {
+  const entry = cache?.data.shows.find((s) => s.trakt === id);
+  const aired = seasons.reduce((n, se) => n + se.episodes.filter((e) => e.aired).length, 0);
+  if (!entry || !aired || entry.aired === aired) return;
+  entry.aired = aired;
+  entry.watched = Math.min(entry.watched, aired);
+  entry.state = computeState(entry);
 }
 
 // Tous les épisodes, et position du prochain à voir (-1 s'il n'y en a plus).
@@ -621,7 +634,6 @@ export async function handle(method, url, body = {}) {
     if (entry && episodes.progress) {
       const p = episodes.progress;
       entry.watched = p.completed;
-      entry.aired = p.aired || entry.aired;
       entry.lastWatched = p.last_watched_at;
       entry.seasons = (p.seasons || []).filter((se) => se.number > 0)
         .map((se) => ({ number: se.number, watched: se.completed }));

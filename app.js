@@ -282,6 +282,17 @@ async function loadNext(id) {
   nextEps.set(id, n);
   const el = $(`[data-next="${id}"]`);
   if (el) el.innerHTML = nextHtml(n);
+  refreshCount(id);
+}
+
+// Le total d'épisodes a pu être recompté d'après les dates de diffusion.
+function refreshCount(id) {
+  const s = lib?.shows.find((x) => x.trakt === id);
+  const card = $(`.card[data-id="${id}"]`);
+  if (!s || !card || (s.state === 'watchlist' && !s.watched)) return;
+  card.querySelector('.line span:last-child').textContent = `${s.watched}/${s.aired || '?'} ${tr('ep.', 'ép.')}`;
+  const bar = card.querySelector('.bar i');
+  if (bar) bar.style.width = `${pct(s)}%`;
 }
 
 const toWatch = (ep) => ep.aired && !ep.watched;
