@@ -236,12 +236,50 @@ async function showEpisodes(cfg, id) {
 // Trakt compte parfois comme diffusé un épisode qui ne sort que dans quelques jours
 // (15/16 alors que 15 seulement sont sortis) : on recompte d'après les dates.
 function fixAired(id, seasons) {
-  const entry = cache?.data.shows.find((s) => s.trakt === id);
   const aired = seasons.reduce((n, se) => n + se.episodes.filter((e) => e.aired).length, 0);
-  if (!entry || !aired || entry.aired === aired) return;
-  entry.aired = aired;
-  entry.watched = Math.min(entry.watched, aired);
+  if (!aired) return;
+  airedCounts.set(id, { at: Date.now(), aired });
+  const entry = cache?.data.shows.find((s) => s.trakt === id);
+  if (entry) applyAired(entry);
+}
+
+const airedCounts = new Map(); // id -> dernier compte fait d'après les dates
+
+function applyAired(entry) {
+  const c = airedCounts.get(entry.trakt);
+  if (!c || Date.now() - c.at > CACHE_MS || entry.aired === c.aired) return;
+  entry.aired = c.aired;
+  entry.watched = Math.min(entry.watched, c.aired);
   entry.state = computeState(entry);
+}
+
+// Modification faite dans l'app : gardée sur l'appareil, et reportée dans la
+// bibliothèque si celle-ci est justement en train d'être rechargée.
+const edited = new Map();
+function commit(entry) {
+  if (!cache) return;
+  edited.set(entry.trakt, entry);
+  mergeShow(cache.data.shows, entry);
+  if (token) kv.set('library', cache);
+}
+function mergeShow(shows, entry) {
+  const i = shows.findIndex((s) => s.trakt === entry.trakt);
+  if (i < 0) shows.push(entry); else shows[i] = entry;
+}
+
+let building = null; // { key, promise } : jamais deux rechargements à la fois
+function rebuild(cfg, key, activity, authed) {
+  if (building?.key === key) return building.promise;
+  edited.clear();
+  const promise = (async () => {
+    const data = await buildLibrary(cfg);
+    for (const entry of edited.values()) mergeShow(data.shows, entry);
+    data.shows.forEach(applyAired);
+    cache = { key, at: Date.now(), activity, data };
+    if (authed) await kv.set('library', cache);
+  })().finally(() => { if (building?.promise === promise) building = null; });
+  building = { key, promise };
+  return promise;
 }
 
 // Tous les épisodes, et position du prochain à voir (-1 s'il n'y en a plus).
@@ -542,6 +580,12 @@ export async function handle(method, url, body = {}) {
     return { ok: true };
   }
 
+  // Dernière bibliothèque connue, sans rien demander à Trakt (null s'il n'y en a pas).
+  if (route === 'GET /api/shows' && url.searchParams.get('saved')) {
+    if (!cache && token) cache = await kv.get('library');
+    return cache?.key === `${cfg.client_id}|${cfg.username}|${Boolean(token)}` ? cache.data : null;
+  }
+
   if (route === 'GET /api/shows') {
     const authed = Boolean(await validToken(cfg));
     const key = `${cfg.client_id}|${cfg.username}|${authed}`;
@@ -559,8 +603,7 @@ export async function handle(method, url, body = {}) {
       || (activity && activity !== cache.activity);
     if (stale) {
       try {
-        cache = { key, at: Date.now(), activity, data: await buildLibrary(cfg) };
-        if (authed) await kv.set('library', cache);
+        await rebuild(cfg, key, activity, authed);
       } catch (err) {
         // Trakt bloqué : on montre la dernière version connue plutôt qu'une erreur.
         if (cache?.key !== key || url.searchParams.get('refresh')) throw err;
@@ -632,6 +675,7 @@ export async function handle(method, url, body = {}) {
     if (state !== 'watchlist' && entry.inWatchlist) { await post('/sync/watchlist/remove'); entry.inWatchlist = false; }
     if (state !== 'dropped' && entry.dropped) { await post('/users/hidden/dropped/remove'); entry.dropped = false; }
     entry.state = computeState(entry);
+    commit(entry);
     return { show: entry };
   }
 
@@ -663,6 +707,7 @@ export async function handle(method, url, body = {}) {
       entry.seasons = (p.seasons || []).filter((se) => se.number > 0)
         .map((se) => ({ number: se.number, watched: se.completed }));
       entry.state = computeState(entry);
+      commit(entry);
     }
     return { show: entry || null, episodes };
   }

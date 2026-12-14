@@ -101,26 +101,61 @@ $('#loginBtn').onclick = $('#noteLogin').onclick = () => login();
 // ---------- bibliothèque ----------
 
 let retryTimer;
+let loadId = 0;
+let loading = false;
+
+// Le bouton Actualiser montre le chargement en cours et reste inactif jusqu'au bout.
+function setLoading(on) {
+  loading = on;
+  const btn = $('#refreshBtn');
+  btn.disabled = on;
+  btn.setAttribute('aria-busy', on);
+  btn.querySelector('.label').textContent = on ? tr('Loading', 'Chargement') : tr('Refresh', 'Actualiser');
+}
+
+function showLibrary() {
+  if (!$('#setup').hidden) return; // réglages ouverts entre-temps
+  show('#dashboard', true);
+  show('#publicNote', !lib.authed);
+  show('#refreshBtn', true);
+  show('#search', true);
+  render();
+}
+
 async function loadLibrary(refresh = false) {
   clearTimeout(retryTimer);
-  show('#loading', true);
+  const id = ++loadId;
   show('#error', false);
+  setLoading(true);
   try {
-    lib = await api(`/api/shows${refresh ? '?refresh=1' : ''}`);
-    nextEps.clear();
-    show('#dashboard', true);
-    show('#publicNote', !lib.authed);
-    show('#refreshBtn', true);
-    show('#search', true);
-    render();
+    if (!refresh) {
+      // On affiche tout de suite la dernière version connue ; la suite se passe en arrière-plan.
+      const saved = await api('/api/shows?saved=1');
+      if (id !== loadId) return;
+      lib = saved;
+      show('#dashboard', Boolean(lib));
+      if (lib) showLibrary();
+    }
+    show('#loading', !lib);
+    const fresh = await api(`/api/shows${refresh ? '?refresh=1' : ''}`);
+    if (id !== loadId) return;
+    if (fresh !== lib) {
+      lib = fresh;
+      // À l'ouverture, les vignettes viennent d'être demandées à Trakt : on les garde.
+      if (refresh) nextEps.clear();
+      showLibrary();
+    }
+    show('#loading', false);
+    await Promise.all(nextEps.values());
   } catch (err) {
+    if (id !== loadId) return;
     $('#error').textContent = err.retryAfter
       ? `${err.message} ${tr(`Retrying automatically in ${err.retryAfter} s.`, `Nouvel essai automatique dans ${err.retryAfter} s.`)}`
       : err.message;
     if (err.retryAfter) retryTimer = setTimeout(() => loadLibrary(refresh), (err.retryAfter + 1) * 1000);
     show('#error', true);
   } finally {
-    show('#loading', false);
+    if (id === loadId) { show('#loading', false); setLoading(false); }
   }
 }
 
@@ -129,7 +164,7 @@ $('#refreshBtn').onclick = () => loadLibrary(true);
 // Au retour sur l'onglet, on resynchronise discrètement (le serveur ne
 // recharge depuis Trakt que si quelque chose a changé).
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !lib || $('#detail').open || $('#epDetail').open) return;
+  if (document.hidden || !lib || loading || $('#detail').open || $('#epDetail').open) return;
   try {
     const fresh = await api('/api/shows');
     if (fresh.fetchedAt !== lib.fetchedAt) { lib = fresh; nextEps.clear(); render(); }

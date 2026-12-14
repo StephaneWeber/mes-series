@@ -142,6 +142,11 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .loading, .error, .empty { text-align: center; padding: 40px 0; color: var(--muted); }
 .error { color: var(--accent); }
 .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 6px; }
+#refreshBtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+#refreshBtn[hidden] { display: none; }
+#refreshBtn .ico { display: inline-block; width: 14px; text-align: center; }
+#refreshBtn[aria-busy="true"] .ico { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; font-size: 0; animation: spin .8s linear infinite; }
+#refreshBtn[aria-busy="true"] { opacity: 1; color: var(--muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Prochain épisode, sous les séries en cours */
@@ -320,7 +325,7 @@ main { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
   .stat b { font-size: 14px; }
   .stat span { font-size: 11px; }
   .actions .btn { padding: 8px 10px; }
-  #refreshBtn span { display: none; }
+  #refreshBtn .label { display: none; }
 }
 .notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; border: 1px solid var(--accent); border-radius: 12px; font-size: 14px; }
 .notice[hidden] { display: none; }
