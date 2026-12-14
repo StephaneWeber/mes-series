@@ -23,6 +23,7 @@
         <p class="sub" id="who"></p>
       </div>
     </div>
+    <input type="search" id="search" hidden placeholder="Search shows…" data-fr-placeholder="Rechercher une série…" aria-label="Search" data-fr-aria-label="Rechercher">
     <div class="actions">
       <button class="btn ghost" id="refreshBtn" hidden title="Reload from Trakt" data-fr-title="Recharger depuis Trakt" aria-label="Refresh" data-fr-aria-label="Actualiser">↻<span data-fr=" Actualiser"> Refresh</span></button>
       <button class="btn ghost" id="settingsBtn" data-fr="Réglages">Settings</button>
@@ -80,7 +81,6 @@
       <div class="toolbar">
         <div class="chips" id="chips" role="tablist"></div>
         <div class="controls">
-          <input type="search" id="search" placeholder="Search shows…" data-fr-placeholder="Rechercher une série…" aria-label="Search" data-fr-aria-label="Rechercher">
           <select id="sort" aria-label="Sort" data-fr-aria-label="Trier">
             <option value="last" data-fr="Dernier visionnage">Last watched</option>
             <option value="title" data-fr="Titre">Title</option>
@@ -93,6 +93,11 @@
       </div>
 
       <div class="grid" id="grid"></div>
+      <section id="others" hidden>
+        <h2><span data-fr="Autres séries sur Trakt">Other shows on Trakt</span> <span class="spinner" id="othersBusy" hidden></span></h2>
+        <div class="grid" id="othersGrid"></div>
+        <p class="error" id="othersError" hidden></p>
+      </section>
       <p class="empty" id="empty" data-fr="Aucune série ne correspond." hidden>No matching shows.</p>
     </section>
 

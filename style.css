@@ -61,7 +61,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
 .logo::after { content: ""; position: absolute; left: 13px; top: 10px; border-left: 11px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent; }
 .brand h1 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
 .sub { margin: 0; color: var(--muted); font-size: 13px; }
-.actions { display: flex; gap: 8px; }
+.actions { display: flex; gap: 8px; flex: none; }
+#search { flex: 0 1 320px; min-width: 0; margin-left: auto; }
+#others h2 { margin: 0 0 14px; font-size: 16px; }
+.grid:not(:empty) + #others { margin-top: 32px; }
+.card.busy { opacity: .6; pointer-events: none; }
 
 .btn {
   font: inherit; font-size: 14px; border-radius: 8px; padding: 8px 14px; cursor: pointer;
@@ -108,8 +112,7 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .chip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
 .chip[aria-selected="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .chip[aria-selected="true"] .n { color: inherit; opacity: .7; }
-.controls { display: flex; gap: 8px; flex: 1 1 320px; max-width: 480px; }
-.controls input { flex: 1; }
+.controls { display: flex; gap: 8px; }
 .controls select { width: auto; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 18px; }
@@ -294,12 +297,13 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
   .dside .btn.trakt { justify-self: start; margin-top: 0; }
   .dbody h2 { margin-top: 8px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
-  .controls { max-width: none; }
+  .topbar { flex-wrap: wrap; }
+  #search { order: 1; flex: 1 0 100%; }
 }
 
 /* App Mac : place pour les boutons de fenêtre, barre déplaçable */
 .mac-app .topbar { padding-left: 88px; padding-top: 12px; padding-bottom: 12px; -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }
-.mac-app .topbar button, .mac-app .topbar a { -webkit-app-region: no-drag; }
+.mac-app .topbar button, .mac-app .topbar input, .mac-app .topbar a { -webkit-app-region: no-drag; }
 
 /* iPhone (app sur l'écran d'accueil) */
 .card { -webkit-touch-callout: none; }

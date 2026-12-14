@@ -377,6 +377,11 @@ async function fetchEpisodeHistory(cfg, user, opt) {
     // Seules les nouvelles entrées manquent ? La première page suffit.
     const known = new Set(historyCache.items.map((h) => h.id));
     const fresh = slim(first.data).filter((h) => !known.has(h.id));
+    // Une série entière vient d'être ajoutée : ses épisodes peuvent occuper plusieurs pages.
+    for (let p = 2; p <= 5 && fresh.length >= 250 * (p - 1) && historyCache.count + fresh.length < count; p++) {
+      const { data } = await trakt(cfg, `${base}&page=${p}`, opt);
+      fresh.push(...slim(data).filter((h) => !known.has(h.id)));
+    }
     if (historyCache.count + fresh.length === count) {
       if (fresh.length) {
         historyCache = { owner, count, items: [...fresh, ...historyCache.items] };
@@ -438,6 +443,7 @@ function seasonsFromHistory(history, resetAt) {
 }
 
 let cache = null; // { key, at, data }
+const found = new Map(); // séries trouvées par la recherche, absentes de la bibliothèque
 const CACHE_MS = 10 * 60_000;
 const CACHE_MAX_MS = 6 * 3_600_000; // de nouveaux épisodes sont diffusés sans activité de notre part
 
@@ -563,6 +569,17 @@ export async function handle(method, url, body = {}) {
     return cache.data;
   }
 
+  if (route === 'GET /api/search') {
+    const q = encodeURIComponent(url.searchParams.get('q') || '');
+    const { data } = await trakt(cfg, `/search/show?query=${q}&fields=title&limit=20&extended=full,images`);
+    const shows = data.filter((r) => r.show?.ids?.trakt).map((r) => ({
+      ...slimShow(r.show), state: 'none', inWatchlist: false, dropped: false, watched: 0, plays: 0,
+      lastWatched: null, listedAt: null, seasons: [], myRating: null,
+    }));
+    for (const s of shows) found.set(s.trakt, s);
+    return { shows };
+  }
+
   const m = url.pathname.match(/^\/api\/shows\/(\d+)\/episodes$/);
   if (m && method === 'GET') return await showEpisodes(cfg, Number(m[1]));
 
@@ -627,7 +644,13 @@ export async function handle(method, url, body = {}) {
 
     const episodes = await showEpisodes(cfg, id);
     // Mise à jour de l'entrée en cache, sans tout recharger.
-    const entry = cache?.data.shows.find((s) => s.trakt === id);
+    let entry = cache?.data.shows.find((s) => s.trakt === id);
+    // Série trouvée par la recherche : elle entre dans la bibliothèque.
+    if (!entry && add.length && cache && found.has(id)) {
+      entry = { ...found.get(id) };
+      cache.data.shows.push(entry);
+      fixAired(id, episodes.seasons);
+    }
     // Regarder un épisode sort la série de « À voir ».
     if (add.length && entry?.inWatchlist) {
       await traktPost(cfg, '/sync/watchlist/remove', { shows: [{ ids: { trakt: id } }] });
