@@ -246,11 +246,11 @@ function fixAired(id, seasons) {
 
 // Tous les épisodes, et position du prochain à voir (-1 s'il n'y en a plus).
 async function episodesToWatch(cfg, id) {
-  const { seasons, next } = await showEpisodes(cfg, id);
+  const { seasons, next, canEdit } = await showEpisodes(cfg, id);
   const episodes = seasons.flatMap((se) => se.episodes.map((e) => ({ ...e, season: se.number })));
   const toWatch = (e) => e.aired && !e.watched;
   const i = episodes.findIndex((e) => toWatch(e) && e.trakt === next?.ids?.trakt);
-  return { episodes, index: i >= 0 ? i : episodes.findIndex(toWatch) };
+  return { canEdit, episodes, index: i >= 0 ? i : episodes.findIndex(toWatch) };
 }
 
 async function fetchAllPages(cfg, base, opts) {

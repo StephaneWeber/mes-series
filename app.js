@@ -322,7 +322,7 @@ function moveNext(id, step) {
   };
   const el = $(`[data-next="${id}"]`);
   // La vignette d'où vient la fiche la suit, mais seulement sur les épisodes à voir.
-  const follow = inDialog && n.fromCard && toWatch(n.episodes[to]);
+  const follow = inDialog && n.fromCard && card?.episodes && toWatch(n.episodes[to]);
   if (follow) card.index = to;
   if (el && (follow || !inDialog)) { el.innerHTML = nextHtml(card); slide(el); }
   if (inDialog) { fillEpisode(id); slide($('#epContent')); }
@@ -344,7 +344,7 @@ document.addEventListener('pointerdown', (e) => {
   swiped = false;
   const id = swipeId(e);
   // Le résumé reste sélectionnable : pas de glisser depuis le texte.
-  drag = id && e.button === 0 && e.target !== epDlg && !e.target.closest('.overview')
+  drag = id && e.button === 0 && e.target !== epDlg && !e.target.closest('.overview, .seen')
     ? { id, x: e.clientX, y: e.clientY } : null;
 });
 window.addEventListener('pointerup', (e) => {
@@ -396,7 +396,8 @@ grid.addEventListener('keydown', (e) => {
 });
 
 epDlg.addEventListener('click', (e) => {
-  if (e.target.closest('.close') || (e.target === epDlg && !swiped)) epDlg.close();
+  if (e.target.closest('.seen')) toggleSeen();
+  else if (e.target.closest('.close') || (e.target === epDlg && !swiped)) epDlg.close();
 });
 document.addEventListener('keydown', (e) => {
   if (!epDlg.open || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
@@ -429,6 +430,7 @@ function fillEpisode(id) {
     <div class="ep-main">
     <div id="epContent">
     <div class="still">
+      ${ep.aired || ep.watched ? `<button class="seen" role="switch" aria-label="${tr('Seen', 'Vu')}"><i></i><span></span></button>` : ''}
       <span class="count">${n.index + 1}/${n.episodes.length}</span>
       ${ep.image || s.fanart ? `<img draggable="false" src="${esc(ep.image || s.fanart)}" alt="" onerror="this.remove()">` : ''}
     </div>
@@ -454,6 +456,7 @@ function fillEpisode(id) {
     </div>
     </div>
     ${commentsOpen ? `<aside class="comments" tabindex="0" aria-label="${tr('Comments', 'Commentaires')}"></aside>` : ''}`;
+  paintSeen();
   epDlg.classList.toggle('with-comments', commentsOpen);
   epDlg.scrollTop = 0;
   clearTimeout(commentsTimer);
@@ -464,6 +467,47 @@ function fillEpisode(id) {
     commentsTimer = setTimeout(() => loadComments(panel, id, ep), 250);
   }
   return true;
+}
+
+// Interrupteur « vu » de la fiche : mis à jour sur place pour que le bouton glisse.
+function paintSeen() {
+  const btn = epDlg.querySelector('.seen');
+  if (!btn) return;
+  const { watched } = epView.episodes[epView.index];
+  btn.setAttribute('aria-checked', watched);
+  btn.querySelector('span').textContent = watched ? tr('Seen', 'Vu') : tr('Unseen', 'Non vu');
+  // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
+  btn.setAttribute('aria-disabled', !epView.canEdit || marking.has(Number(epDlg.dataset.next)));
+  btn.title = epView.canEdit ? '' : tr('Sign in to Trakt (Settings) to edit your shows.', 'Connecte-toi à Trakt (Réglages) pour modifier tes séries.');
+}
+
+async function toggleSeen() {
+  const id = Number(epDlg.dataset.next);
+  const s = lib.shows.find((x) => x.trakt === id);
+  const ep = epView.episodes[epView.index];
+  if (!s || !epView.canEdit || marking.has(id)) return;
+  const was = ep.watched;
+  marking.add(id);
+  ep.watched = !was; // glisse tout de suite, revient en arrière si Trakt refuse
+  paintSeen();
+  let eps = null;
+  try {
+    const r = await api(`/api/shows/${id}/episodes`, { method: 'POST', body: was ? { remove: [ep.trakt] } : { add: [ep.trakt] } });
+    if (r.show) Object.assign(s, r.show);
+    eps = r.episodes;
+  } catch (err) {
+    alert(err.message);
+    // Trakt a pu enregistrer le changement malgré l'erreur : on relit son état.
+    eps = await api(`/api/shows/${id}/episodes`).catch(() => null);
+    const now = eps?.seasons.flatMap((se) => se.episodes).find((e) => e.trakt === ep.trakt);
+    ep.watched = now ? now.watched : was;
+  }
+  marking.delete(id);
+  nextEps.delete(id);
+  if (epDlg.open) paintSeen();
+  const dlg = $('#detail');
+  if (eps && dlg.open && dlg.dataset.id === String(id)) refreshDetail(s, eps);
+  render();
 }
 
 // ---------- commentaires Trakt d'un épisode ----------
@@ -751,7 +795,7 @@ function renderEpisodes(s, data) {
   }));
   const episodes = data.seasons.flatMap((se) => se.episodes.map((e) => ({ ...e, season: se.number })));
   root.querySelectorAll('button[data-open]').forEach((b) => (b.onclick = () => {
-    openEpisode(s.trakt, { episodes, index: episodes.findIndex((e) => e.trakt === Number(b.dataset.open)) });
+    openEpisode(s.trakt, { canEdit: data.canEdit, episodes, index: episodes.findIndex((e) => e.trakt === Number(b.dataset.open)) });
   }));
   if (!data.canEdit) return;
 
@@ -769,6 +813,15 @@ function renderEpisodes(s, data) {
   }));
 }
 
+// Fiche série ouverte : chiffres, badge et liste après un changement.
+function refreshDetail(s, episodes) {
+  $('#facts').innerHTML = factsHtml(s);
+  const badge = $('#detail .tags .badge');
+  badge.textContent = BADGE[s.state];
+  badge.style.setProperty('--c', STATES[s.state].color);
+  renderEpisodes(s, episodes);
+}
+
 async function sync(s, body) {
   const root = $('#seasons');
   root.classList.add('busy');
@@ -777,11 +830,7 @@ async function sync(s, body) {
     const r = await api(`/api/shows/${s.trakt}/episodes`, { method: 'POST', body });
     if (r.show) Object.assign(s, r.show);
     nextEps.delete(s.trakt);
-    $('#facts').innerHTML = factsHtml(s);
-    const badge = $('#detail .tags .badge');
-    badge.textContent = BADGE[s.state];
-    badge.style.setProperty('--c', STATES[s.state].color);
-    renderEpisodes(s, r.episodes);
+    refreshDetail(s, r.episodes);
     render();
   } catch (err) {
     alert(err.message);

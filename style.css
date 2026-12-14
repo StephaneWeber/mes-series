@@ -161,6 +161,18 @@ input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 
 .nextmeta b { color: var(--text); }
 
 /* Fiche épisode */
+.seen {
+  position: absolute; top: 12px; left: 12px; z-index: 2; height: 34px; padding: 0 13px 0 6px; border: 0; border-radius: 99px;
+  display: inline-flex; align-items: center; gap: 8px; background: rgb(0 0 0 / .6); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.seen i { width: 40px; height: 24px; border-radius: 99px; background: rgb(255 255 255 / .32); position: relative; transition: background .2s; }
+.seen i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .4); transition: transform .2s; }
+.seen[aria-checked="true"] i { background: #1f9d6b; }
+.seen[aria-checked="true"] i::after { transform: translateX(16px); }
+.seen[aria-disabled="true"] { cursor: default; }
+.seen[aria-disabled="true"] i { opacity: .6; }
+.seen:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .seen i, .seen i::after { transition: none; } }
 .ep-detail { width: min(620px, calc(100vw - 32px)); overflow-x: hidden; overscroll-behavior-x: contain; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
 .ep-detail .overview { -webkit-user-select: text; user-select: text; }
 .ep-detail:focus { outline: none; }
