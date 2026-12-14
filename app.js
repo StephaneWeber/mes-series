@@ -475,7 +475,7 @@ function paintSeen() {
   if (!btn) return;
   const { watched } = epView.episodes[epView.index];
   btn.setAttribute('aria-checked', watched);
-  btn.querySelector('span').textContent = watched ? tr('Seen', 'Vu') : tr('Unseen', 'Non vu');
+  btn.querySelector('span').textContent = watched ? tr('Seen', 'Vu') : tr('Not seen', 'Non vu');
   // aria-disabled plutôt que disabled : le bouton garde le focus pendant l'envoi.
   btn.setAttribute('aria-disabled', !epView.canEdit || marking.has(Number(epDlg.dataset.next)));
   btn.title = epView.canEdit ? '' : tr('Sign in to Trakt (Settings) to edit your shows.', 'Connecte-toi à Trakt (Réglages) pour modifier tes séries.');
