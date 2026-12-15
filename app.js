@@ -37,7 +37,10 @@ let sortKey = store.get('sort', 'last');
 let query = '';
 let others = { q: '', shows: [], busy: false, error: '' }; // séries de Trakt qui répondent à la recherche
 
-const findShow = (id) => lib?.shows.find((s) => s.trakt === id) || others.shows.find((s) => s.trakt === id);
+let similar = null; // { id, title, shows, busy, error } : séries proches d'une série
+
+const findShow = (id) => lib?.shows.find((s) => s.trakt === id) || others.shows.find((s) => s.trakt === id)
+  || similar?.shows.find((s) => s.trakt === id);
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
@@ -172,6 +175,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 let searchTimer;
 function setQuery(text) {
+  similar = null;
   query = text.trim().toLowerCase();
   clearTimeout(searchTimer);
   // Les anciens résultats restent affichés pendant la frappe.
@@ -230,7 +234,7 @@ function renderChips() {
   if (!counts[filter]) filter = 'all';
   $('#chips').innerHTML = Object.entries(STATES)
     .filter(([k]) => k === 'all' || counts[k])
-    .map(([k, v]) => `<button class="chip" role="tab" data-k="${k}" aria-selected="${k === filter && !query}" style="--c:${v.color || 'var(--muted)'}">
+    .map(([k, v]) => `<button class="chip" role="tab" data-k="${k}" aria-selected="${k === filter && !query && !similar}" style="--c:${v.color || 'var(--muted)'}">
         ${v.color ? '<span class="dot"></span>' : ''}${v.label}<span class="n">${counts[k] || 0}</span></button>`)
     .join('');
   $('#chips').querySelectorAll('.chip').forEach((b) => (b.onclick = () => {
@@ -250,10 +254,35 @@ const SORTERS = {
   rating: (a, b) => (b.myRating || 0) - (a.myRating || 0),
 };
 
+// Séries proches d'une série, à la place de la grille.
+async function openSimilar(s) {
+  $('#search').value = '';
+  setQuery('');
+  const view = { id: s.trakt, title: s.title, shows: [], busy: true, error: '' };
+  similar = view;
+  renderChips();
+  renderGrid();
+  try {
+    view.shows = (await api(`/api/shows/${s.trakt}/related`)).shows;
+  } catch (err) {
+    view.error = err.message;
+  }
+  view.busy = false;
+  if (similar === view) renderGrid();
+}
+$('#similarClose').onclick = () => setQuery($('#search').value);
+
 function renderGrid() {
+  show('#similarHead', Boolean(similar));
+  show('#similarError', Boolean(similar?.error));
+  if (similar) {
+    $('#similarTitle').innerHTML = `${esc(tr(`Similar to ${similar.title}`, `Séries proches de ${similar.title}`))}${similar.busy ? ' <span class="spinner"></span>' : ''}`;
+    $('#similarError').textContent = similar.error;
+  }
   // Trakt reconnaît aussi les titres sans accents ou dans une autre langue.
   const hits = new Set(others.busy ? [] : others.shows.map((s) => s.trakt));
-  const list = lib.shows
+  // Les séries déjà dans la bibliothèque y gardent leur état.
+  const list = similar ? similar.shows.map((s) => lib.shows.find((x) => x.trakt === s.trakt) || s) : lib.shows
     .filter((s) => query || filter === 'all' || s.state === filter)
     .filter((s) => !query || s.title.toLowerCase().includes(query) || (s.network || '').toLowerCase().includes(query) || hits.has(s.trakt))
     // En cherchant, les séries déjà regardées passent devant « À voir ».
@@ -266,7 +295,7 @@ function renderGrid() {
   show('#othersError', Boolean(others.error));
   $('#othersError').textContent = others.error;
   $('#othersGrid').innerHTML = more.map(cardHtml).join('');
-  show('#empty', list.length === 0 && $('#others').hidden);
+  show('#empty', list.length === 0 && $('#others').hidden && !similar?.busy && !similar?.error);
   $('#grid').innerHTML = list.map(cardHtml).join('');
   document.querySelectorAll('.grid .card').forEach((el) => {
     el.querySelector('.cardmain').onclick = () => openDetail(Number(el.dataset.id));
@@ -733,6 +762,7 @@ function openMenu(id, x, y, onThumb) {
   if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push([tr('Archive', 'Abandonner'), () => setState(s, 'dropped')]);
   if (items.length && items.at(-1)) items.push(null);
   items.push([tr('View details', 'Voir la fiche'), () => openDetail(id)]);
+  items.push([tr('Similar', 'Séries proches'), () => openSimilar(s)]);
   items.push([tr('Open on Trakt', 'Ouvrir sur Trakt'), () => window.open(`https://trakt.tv/shows/${s.slug}`, '_blank', 'noopener'), TRAKT_LOGO]);
 
   menu.innerHTML = `<div class="ctx-title">${esc(s.title)}${ep ? ` · ${code(ep.season, ep.number)}` : ''}</div>` + items.map((it, i) =>

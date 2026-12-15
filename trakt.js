@@ -481,7 +481,17 @@ function seasonsFromHistory(history, resetAt) {
 }
 
 let cache = null; // { key, at, data }
-const found = new Map(); // séries trouvées par la recherche, absentes de la bibliothèque
+const found = new Map(); // séries trouvées par la recherche ou « Similaires », hors bibliothèque
+
+// Séries venues de Trakt hors bibliothèque, gardées pour pouvoir les y ajouter.
+function remember(list) {
+  const shows = list.filter((s) => s?.ids?.trakt).map((s) => ({
+    ...slimShow(s), state: 'none', inWatchlist: false, dropped: false, watched: 0, plays: 0,
+    lastWatched: null, listedAt: null, seasons: [], myRating: null,
+  }));
+  for (const s of shows) found.set(s.trakt, s);
+  return shows;
+}
 const CACHE_MS = 10 * 60_000;
 const CACHE_MAX_MS = 6 * 3_600_000; // de nouveaux épisodes sont diffusés sans activité de notre part
 
@@ -615,12 +625,13 @@ export async function handle(method, url, body = {}) {
   if (route === 'GET /api/search') {
     const q = encodeURIComponent(url.searchParams.get('q') || '');
     const { data } = await trakt(cfg, `/search/show?query=${q}&fields=title&limit=20&extended=full,images`);
-    const shows = data.filter((r) => r.show?.ids?.trakt).map((r) => ({
-      ...slimShow(r.show), state: 'none', inWatchlist: false, dropped: false, watched: 0, plays: 0,
-      lastWatched: null, listedAt: null, seasons: [], myRating: null,
-    }));
-    for (const s of shows) found.set(s.trakt, s);
-    return { shows };
+    return { shows: remember(data.map((r) => r.show)) };
+  }
+
+  const mr = url.pathname.match(/^\/api\/shows\/(\d+)\/related$/);
+  if (mr && method === 'GET') {
+    const { data } = await trakt(cfg, `/shows/${mr[1]}/related?extended=full,images&limit=20`);
+    return { shows: remember(data) };
   }
 
   const m = url.pathname.match(/^\/api\/shows\/(\d+)\/episodes$/);
