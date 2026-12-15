@@ -206,8 +206,9 @@ function render() {
 function renderStats() {
   const s = lib.shows;
   const u = lib.user || {};
-  $('#who').textContent = `${u.name || u.username || ''}${u.username ? ` · @${u.username}` : ''} · ${s.length} ${tr('shows', 'séries')}`;
+  // Même compte que le total : les séries pas encore commencées de « À voir » n'y sont pas.
   const followed = s.filter((x) => x.state !== 'watchlist' || x.watched);
+  $('#who').textContent = `${u.name || u.username || ''}${u.username ? ` · @${u.username}` : ''} · ${nf.format(followed.length)} ${tr('shows', 'séries')}`;
   const eps = followed.reduce((n, x) => n + x.watched, 0);
   const minutes = followed.reduce((n, x) => n + x.watched * (x.runtime || 0), 0);
   const remaining = s.filter((x) => x.state === 'watching').reduce((n, x) => n + Math.max(0, x.aired - x.watched), 0);
