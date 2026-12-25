@@ -207,10 +207,13 @@ function render() {
   renderGrid();
 }
 
-// Série de « À voir » pas commencée, dont la diffusion a débuté après son ajout :
-// elle reste dans « À voir » et apparaît aussi dans « En cours ».
-const justStarted = (s) => s.state === 'watchlist' && !s.watched && !s.dropped
-  && Date.parse(s.firstAired) <= Date.now() && Date.parse(s.firstAired) > Date.parse(s.listedAt);
+// Série de « À voir » pas commencée, dont la diffusion a débuté après son ajout ou
+// depuis moins de 30 jours : elle reste dans « À voir » et apparaît aussi dans « En cours ».
+const justStarted = (s) => {
+  const first = Date.parse(s.firstAired);
+  return s.state === 'watchlist' && !s.watched && !s.dropped && first <= Date.now()
+    && (first > Date.parse(s.listedAt) || first > Date.now() - 30 * 86_400_000);
+};
 const inWatching = (s) => s.state === 'watching' || justStarted(s);
 const unstarted = (s) => s.state === 'watchlist' && !s.watched && !justStarted(s);
 
