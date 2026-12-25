@@ -160,6 +160,7 @@ function slimShow(s) {
     genres: s.genres || [],
     runtime: s.runtime,
     aired: s.aired_episodes || 0,
+    firstAired: s.first_aired || null,
     rating: s.rating,
     poster: img(s.images?.poster),
     fanart: img(s.images?.fanart),
@@ -610,7 +611,9 @@ export async function handle(method, url, body = {}) {
     }
     const stale = !cache || cache.key !== key || url.searchParams.get('refresh')
       || Date.now() - cache.at > (activity ? CACHE_MAX_MS : CACHE_MS)
-      || (activity && activity !== cache.activity);
+      || (activity && activity !== cache.activity)
+      // Copie d'une version précédente de l'app, sans les dates de première diffusion.
+      || cache.data.shows.some((s) => s.inWatchlist && s.firstAired === undefined);
     if (stale) {
       try {
         await rebuild(cfg, key, activity, authed);

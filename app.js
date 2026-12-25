@@ -207,6 +207,13 @@ function render() {
   renderGrid();
 }
 
+// Série de « À voir » pas commencée, dont la diffusion a débuté après son ajout :
+// elle reste dans « À voir » et apparaît aussi dans « En cours ».
+const justStarted = (s) => s.state === 'watchlist' && !s.watched && !s.dropped
+  && Date.parse(s.firstAired) <= Date.now() && Date.parse(s.firstAired) > Date.parse(s.listedAt);
+const inWatching = (s) => s.state === 'watching' || justStarted(s);
+const unstarted = (s) => s.state === 'watchlist' && !s.watched && !justStarted(s);
+
 function renderStats() {
   const s = lib.shows;
   const u = lib.user || {};
@@ -215,7 +222,7 @@ function renderStats() {
   $('#who').textContent = `${u.name || u.username || ''}${u.username ? ` · @${u.username}` : ''} · ${nf.format(followed.length)} ${tr('shows', 'séries')}`;
   const eps = followed.reduce((n, x) => n + x.watched, 0);
   const minutes = followed.reduce((n, x) => n + x.watched * (x.runtime || 0), 0);
-  const remaining = s.filter((x) => x.state === 'watching').reduce((n, x) => n + Math.max(0, x.aired - x.watched), 0);
+  const remaining = s.filter(inWatching).reduce((n, x) => n + Math.max(0, x.aired - x.watched), 0);
   const days = minutes / 1440;
   const hours = nf.format(Math.round(minutes / 60));
   const items = [
@@ -231,6 +238,7 @@ function renderStats() {
 function renderChips() {
   const counts = { all: lib.shows.length };
   for (const s of lib.shows) counts[s.state] = (counts[s.state] || 0) + 1;
+  counts.watching = lib.shows.filter(inWatching).length;
   if (!counts[filter]) filter = 'all';
   $('#chips').innerHTML = Object.entries(STATES)
     .filter(([k]) => k === 'all' || counts[k])
@@ -245,8 +253,9 @@ function renderChips() {
   }));
 }
 
+const lastDate = (s) => Date.parse(s.lastWatched || (justStarted(s) ? s.firstAired : s.listedAt) || 0) || 0;
 const SORTERS = {
-  last: (a, b) => (Date.parse(b.lastWatched || b.listedAt || 0) || 0) - (Date.parse(a.lastWatched || a.listedAt || 0) || 0),
+  last: (a, b) => lastDate(b) - lastDate(a),
   title: (a, b) => a.title.localeCompare(b.title, locale, { sensitivity: 'base' }),
   year: (a, b) => (b.year || 0) - (a.year || 0),
   progress: (a, b) => pct(b) - pct(a),
@@ -283,7 +292,7 @@ function renderGrid() {
   const hits = new Set(others.busy ? [] : others.shows.map((s) => s.trakt));
   // Les séries déjà dans la bibliothèque y gardent leur état.
   const list = similar ? similar.shows.map((s) => lib.shows.find((x) => x.trakt === s.trakt) || s) : lib.shows
-    .filter((s) => query || filter === 'all' || s.state === filter)
+    .filter((s) => query || filter === 'all' || (filter === 'watching' ? inWatching(s) : s.state === filter))
     .filter((s) => !query || s.title.toLowerCase().includes(query) || (s.network || '').toLowerCase().includes(query) || hits.has(s.trakt))
     // En cherchant, les séries déjà regardées passent devant « À voir ».
     .sort((a, b) => (query ? (b.watched > 0) - (a.watched > 0) : 0) || SORTERS[sortKey](a, b) || a.title.localeCompare(b.title, locale));
@@ -301,7 +310,7 @@ function renderGrid() {
     el.querySelector('.cardmain').onclick = () => openDetail(Number(el.dataset.id));
     el.oncontextmenu = (e) => { e.preventDefault(); openMenu(Number(el.dataset.id), e.clientX, e.clientY, Boolean(nextTarget(e))); };
   });
-  list.filter((s) => s.state === 'watching').forEach((s) => loadNext(s.trakt));
+  list.filter(inWatching).forEach((s) => loadNext(s.trakt));
   posterObserver.disconnect();
   list.filter((s) => !s.poster).forEach((s) => posterObserver.observe($(`.card[data-id="${s.trakt}"]`)));
 }
@@ -310,7 +319,7 @@ function cardHtml(s) {
   const c = STATES[s.state].color;
   const p = pct(s);
   const right = s.state === 'none' ? (s.aired ? `${s.aired} ${tr('ep.', 'ép.')}` : '')
-    : s.state === 'watchlist' && !s.watched ? fmtDate(s.listedAt) : `${s.watched}/${s.aired || '?'} ${tr('ep.', 'ép.')}`;
+    : unstarted(s) ? fmtDate(s.listedAt) : `${s.watched}/${s.aired || '?'} ${tr('ep.', 'ép.')}`;
   return `<div class="card${completing.has(s.trakt) ? ' busy' : ''}" data-id="${s.trakt}" style="--c:${c}">
     <button class="cardmain">
     <div class="poster">
@@ -321,11 +330,11 @@ function cardHtml(s) {
     </div>
     <div class="meta">
       <h3>${esc(s.title)}</h3>
-      ${s.state === 'none' || (s.state === 'watchlist' && !s.watched) ? '' : `<div class="bar"><i style="width:${p}%"></i></div>`}
+      ${s.state === 'none' || unstarted(s) ? '' : `<div class="bar"><i style="width:${p}%"></i></div>`}
       <div class="line"><span>${s.year || ''}</span><span>${right}</span></div>
     </div>
     </button>
-    ${s.state === 'watching' ? `<div class="nextep" data-next="${s.trakt}" role="button" tabindex="0">${nextHtml(nextEps.get(s.trakt))}</div>` : ''}
+    ${inWatching(s) ? `<div class="nextep" data-next="${s.trakt}" role="button" tabindex="0">${nextHtml(nextEps.get(s.trakt))}</div>` : ''}
   </div>`;
 }
 
@@ -399,7 +408,7 @@ async function loadNext(id) {
 function refreshCount(id) {
   const s = lib?.shows.find((x) => x.trakt === id);
   const card = $(`.card[data-id="${id}"]`);
-  if (!s || !card || (s.state === 'watchlist' && !s.watched)) return;
+  if (!s || !card || unstarted(s)) return;
   card.querySelector('.line span:last-child').textContent = `${s.watched}/${s.aired || '?'} ${tr('ep.', 'ép.')}`;
   const bar = card.querySelector('.bar i');
   if (bar) bar.style.width = `${pct(s)}%`;
