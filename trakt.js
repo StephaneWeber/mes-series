@@ -677,7 +677,9 @@ export async function handle(method, url, body = {}) {
     const id = Number(ms[1]);
     const { state } = body;
     if (!['watching', 'watchlist', 'dropped'].includes(state)) throw new TraktError(400, tr('Invalid state.', 'État invalide.'));
-    const entry = cache?.data.shows.find((s) => s.trakt === id);
+    let entry = cache?.data.shows.find((s) => s.trakt === id);
+    // Série trouvée par la recherche : elle entre dans la bibliothèque (via commit).
+    if (!entry && cache && state === 'watchlist' && found.has(id)) entry = { ...found.get(id) };
     if (!entry) throw new TraktError(404, tr('Show not found: refresh the list.', 'Série introuvable : actualise la liste.'));
     const post = async (pathname) => {
       const r = await traktPost(cfg, pathname, { shows: [{ ids: { trakt: id } }] });

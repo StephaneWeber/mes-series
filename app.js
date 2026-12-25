@@ -770,6 +770,7 @@ function openMenu(id, x, y, onThumb) {
     items.push([ended ? tr('Add to Completed', 'Ajouter aux Terminées') : tr('Add to Up to date', 'Ajouter aux séries À jour'), () => markAllWatched(s)], null);
   }
   if (s.state === 'dropped' || (s.state === 'watchlist' && started)) items.push([tr('Resume', 'Reprendre'), () => setState(s, 'watching')]);
+  if (lib.authed && s.state === 'none') items.push([tr('Add to Watchlist', 'Ajouter à À voir'), () => setState(s, 'watchlist')]);
   if (left && (s.state === 'watching' || s.state === 'dropped')) items.push([tr('Move to Watchlist', 'Mettre dans À voir'), () => setState(s, 'watchlist')]);
   if (s.state === 'watching' || s.state === 'uptodate' || (s.state === 'watchlist' && started)) items.push([tr('Archive', 'Abandonner'), () => setState(s, 'dropped')]);
   if (items.length && items.at(-1)) items.push(null);
